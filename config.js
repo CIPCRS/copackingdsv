@@ -1,24 +1,15 @@
 // ============================================================
-//  PV Copacking - configurare
-// ============================================================
-//  firebase: null  -> MOD LOCAL: datele se tin doar in browserul
-//                     acestui calculator (bun pentru proba).
-//  firebase: {...} -> MOD ONLINE: date comune pe toate dispozitivele.
-//                     Lipeste aici obiectul firebaseConfig din
-//                     Firebase Console > Project settings > Your apps.
+//  PV Copacking - configurare (proiect Firebase: copackingdsv)
 // ============================================================
 window.PV_CONFIG = {
-  firebase: null,
-  /* exemplu:
   firebase: {
-    apiKey: "AIza...",
-    authDomain: "pv-copacking.firebaseapp.com",
-    projectId: "pv-copacking",
-    storageBucket: "pv-copacking.firebasestorage.app",
-    messagingSenderId: "000000000000",
-    appId: "1:000000000000:web:xxxxxxxxxxxxxxxx"
+    apiKey: "AIzaSyBSjiGI9GRmho-nX_v82Ju5-d5VhSg_r1g",
+    authDomain: "copackingdsv.firebaseapp.com",
+    projectId: "copackingdsv",
+    storageBucket: "copackingdsv.firebasestorage.app",
+    messagingSenderId: "132691854075",
+    appId: "1:132691854075:web:4fd831a6907b5eaf28665e"
   },
-  */
 
   // Domeniul intern folosit pentru conturi (utilizator@domeniu). Nu trebuie sa existe ca adresa reala.
   loginDomain: "pv-copacking.app",
