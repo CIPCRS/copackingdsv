@@ -1,0 +1,64 @@
+rules_version = '2';
+// PV Copacking - reguli Firestore
+// Se lipesc in Firebase Console > Firestore Database > Rules > Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function userDoc()  { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active()   { return signedIn()
+                            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+                            && userDoc().active == true; }
+    function admin()    { return active() && userDoc().role == 'admin'; }
+    // adevarat doar pana la prima pornire (cand se creeaza contul admin)
+    function notSetUp() { return !exists(/databases/$(database)/documents/config/app); }
+
+    // nume de utilizator -> cont intern (citit la login, inainte de autentificare)
+    match /logins/{name} {
+      allow get:    if true;
+      allow list:   if admin();
+      allow create: if admin() || (signedIn() && notSetUp() && name == 'admin');
+      allow update, delete: if admin();
+    }
+
+    match /users/{uid} {
+      allow get:    if signedIn() && (request.auth.uid == uid || admin());
+      allow list:   if admin();
+      allow create: if admin() || (signedIn() && request.auth.uid == uid && notSetUp());
+      allow update, delete: if admin();
+    }
+
+    // setari + contorul de numere PV
+    match /config/{doc} {
+      allow read:   if active();
+      allow create: if signedIn() && notSetUp() && doc == 'app';
+      allow update: if admin()
+                    || (active() && doc == 'app'
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextNo'])
+                        && request.resource.data.nextNo == resource.data.nextNo + 1);
+      allow delete: if false;
+    }
+
+    match /recipes/{sku} {
+      allow read:  if active();
+      allow write: if admin();
+    }
+
+    // procesele verbale nu se sterg niciodata; se anuleaza (status)
+    match /pvs/{id} {
+      allow read:   if active();
+      allow create: if active() && request.resource.data.createdByUid == request.auth.uid;
+      allow update: if admin()
+                    || (active() && resource.data.createdByUid == request.auth.uid
+                        && request.resource.data.createdByUid == resource.data.createdByUid
+                        && request.resource.data.no == resource.data.no
+                        && request.resource.data.status == resource.data.status);
+      allow delete: if false;
+    }
+
+    match /nomenclator/{doc} {
+      allow read:  if active();
+      allow write: if admin();
+    }
+  }
+}
