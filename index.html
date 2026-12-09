@@ -153,6 +153,7 @@ table.ax tr.tot td{font-weight:700;background:#f5f5f5}
 const CFG = window.PV_CONFIG || {};
 const DOMAIN = CFG.loginDomain || 'pv-copacking.app';
 const ADMIN_PIN = String(CFG.adminPin || '1234');
+const DEL_CODE = String(CFG.deleteCode || '0000');   // codul cerut la orice ștergere
 const DEFAULTS = {nextNo:1, location:'DSV Bolintin Deal', company:'DSV Solutions S.R.L', logo:'', annexPackaging:false};
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -277,6 +278,11 @@ class LocalStore {
   async saveRecipe(r, origSku) {
     this.db.recipes = this.db.recipes.filter(x => x.sku !== r.sku && x.sku !== origSku);
     this.db.recipes.push(Object.assign({}, r, {updatedAt:Date.now(), updatedBy:this.user.name}));
+    this._save(); this._emit();
+  }
+  async saveRecipes(list) {
+    const skus = new Set(list.map(r => r.sku)), now = Date.now();
+    this.db.recipes = this.db.recipes.filter(x => !skus.has(x.sku)).concat(list.map(r => Object.assign({}, r, {updatedAt:now, updatedBy:this.user.name})));
     this._save(); this._emit();
   }
   async deleteRecipe(sku) { this.db.recipes = this.db.recipes.filter(x => x.sku !== sku); this._save(); this._emit(); }
@@ -420,6 +426,14 @@ class FireStore {
     b.set(this.fs.doc('recipes/' + r.sku), Object.assign(clean(r), {updatedAt:Date.now(), updatedBy:this.user.name}));
     await b.commit();
   }
+  async saveRecipes(list) {
+    const now = Date.now();
+    for (let i = 0; i < list.length; i += 300) {
+      const b = this.fs.batch();
+      list.slice(i, i + 300).forEach(r => b.set(this.fs.doc('recipes/' + r.sku), Object.assign(clean(r), {updatedAt:now, updatedBy:this.user.name})));
+      await b.commit();
+    }
+  }
   async deleteRecipe(sku) { await this.fs.doc('recipes/' + sku).delete(); }
   async saveSettings(patch) { await this.fs.doc('config/app').update(patch); }
   async createPv(pv) {
@@ -450,7 +464,7 @@ class FireStore {
 /* ============================ starea aplicației ============================ */
 const Store = CFG.firebase ? new FireStore() : new LocalStore();
 const S = {user:null, view:'pv', recipes:[], pvs:[], pvMore:false, users:[], settings:Object.assign({}, DEFAULTS), ready:false, loginErr:'',
-  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ui:{}};
+  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ui:{}, artQ:'', imp:null, nomImp:null};
 function setNomen(n) {
   const bi = window.NOMENCLATOR_BUILTIN || {rows:[], sursa:'', data:''};
   const src = n && n.rows && n.rows.length ? n : bi;
@@ -470,7 +484,7 @@ function nomenSearch(q, limit) {
 }
 
 /* ============================ cadru + navigare ============================ */
-const TABS = [['pv','PV nou'],['istoric','Istoric PV'],['retete','Rețete'],['useri','Utilizatori',1],['setari','Setări',1]];
+const TABS = [['pv','PV nou'],['istoric','Istoric PV'],['retete','Rețete'],['articole','Articole'],['useri','Utilizatori',1],['setari','Setări',1]];
 function go(v) { S.view = v; render(); window.scrollTo(0, 0); }
 function shell(inner) {
   const tabOn = {pvview:'istoric', reteta:'retete'}[S.view] || S.view;
@@ -485,7 +499,7 @@ function render() {
   const app = $('#app');
   if (!S.ready) return;
   if (!S.user) { app.innerHTML = viewLogin(); const i = $('#l-name'); if (i) i.focus(); return; }
-  const v = {pv:viewForm, pvview:viewDoc, istoric:viewIstoric, retete:viewRetete, reteta:viewReteta, useri:viewUseri, setari:viewSetari}[S.view] || viewForm;
+  const v = {pv:viewForm, pvview:viewDoc, istoric:viewIstoric, retete:viewRetete, reteta:viewReteta, articole:viewArticole, useri:viewUseri, setari:viewSetari}[S.view] || viewForm;
   app.innerHTML = shell(v());
   if (S.view === 'reteta') edTotals();
 }
@@ -679,7 +693,7 @@ function viewDoc() {
     <button class="btn" data-act="print">Tipărește / PDF</button><button class="btn sec" data-act="pv-new">PV nou</button><span style="flex:1"></span>
     ${pv.status === 'anulat' ? '<span class="pill off">Anulat</span>' : ''}
     ${mine && pv.status !== 'anulat' ? '<button class="btn sec" data-act="pv-edit">Corectează</button>' : ''}
-    ${isAdmin() ? (pv.status === 'anulat' ? '<button class="btn sec" data-act="pv-status" data-s="activ">Reactivează</button>' : '<button class="btn danger" data-act="pv-status" data-s="anulat" data-confirm="Confirmă anularea">Anulează PV</button>') : ''}</div>
+    ${isAdmin() ? (pv.status === 'anulat' ? '<button class="btn sec" data-act="pv-status" data-s="activ">Reactivează</button>' : '<button class="btn danger" data-act="pv-status" data-s="anulat" data-code="Anulezi procesul verbal nr. ${esc(pv.no)}?">Anulează PV</button>') : ''}</div>
     <div class="sheets">${pvSheets(pv)}</div>`;
 }
 
@@ -723,10 +737,12 @@ function exportCsv() {
 /* ============================ rețete ============================ */
 function viewRetete() {
   const rec = S.recipes.slice().sort((a, b) => a.sku.localeCompare(b.sku));
-  return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Rețete<small>${rec.length}</small></h2>${isAdmin() ? '<button class="btn" data-act="r-new">+ Rețetă nouă</button>' : ''}</div>
+  return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Rețete<small>${rec.length}</small></h2><div class="row">${isAdmin() ? '<label class="btn sec" style="cursor:pointer">Importă din Excel<input type="file" accept=".xlsx,.xls,.xlsm" data-in="rec-file" hidden></label>' : ''}<button class="btn sec" data-act="r-export" title="Toate rețetele într-un Excel; același format se folosește la import">Descarcă Excel</button>${isAdmin() ? '<button class="btn" data-act="r-new">+ Rețetă nouă</button>' : ''}</div></div>
+    ${isAdmin() ? '<p class="small mut" style="margin:0 0 6px">Import: fișierul „Recipe template” de la client sau modelul din „Descarcă Excel” (un rând pe articol). Înainte de salvare vezi ce s-a citit.</p>' : ''}
+    ${S.imp ? impCard() : ''}
     ${rec.length ? rec.map(r => { const lp = r.lines.filter(l => l.type === 'produs').length; return `<div class="rc"><div><div><span class="sku">${esc(r.sku)}</span> — <b>${esc(r.name)}</b></div>
       <div class="mut small">${esc(r.note || '')}${r.note ? ' · ' : ''}${lp} produse, ${r.lines.length - lp} ambalaje · ${fmtN(recipePcs(r))} buc / produs final · lot la ${r.lines.filter(l => l.lotRequired).length} articole${r.updatedBy ? ' · modificat de ' + esc(r.updatedBy) + ' ' + dtRo(r.updatedAt) : ''}</div></div>
-      <div class="row">${isAdmin() ? `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Modifică</button><button class="btn sec sm" data-act="r-dup" data-sku="${esc(r.sku)}">Copiază</button><button class="btn danger sm" data-act="r-del" data-sku="${esc(r.sku)}" data-confirm="Confirmă ștergerea">Șterge</button>` : `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Vezi</button>`}</div></div>`; }).join('') : '<p class="mut">Nu există rețete.</p>'}
+      <div class="row">${isAdmin() ? `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Modifică</button><button class="btn sec sm" data-act="r-dup" data-sku="${esc(r.sku)}">Copiază</button><button class="btn danger sm" data-act="r-del" data-sku="${esc(r.sku)}" data-code="Ștergi rețeta ${esc(r.sku)} — ${esc(r.name)}?">Șterge</button>` : `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Vezi</button>`}</div></div>`; }).join('') : '<p class="mut">Nu există rețete.</p>'}
     </div>`;
 }
 function edOpen(r, copy) {
@@ -743,7 +759,7 @@ function viewReteta() {
     <td><input type="number" min="0" step="any" data-in="r-qty" data-i="${i}" value="${esc(l.qty)}" style="width:92px;text-align:right" ${dis}></td>
     <td><input type="number" min="0" step="1" data-in="r-ppb" data-i="${i}" value="${esc(l.pcsPerBax || '')}" style="width:80px;text-align:right" placeholder="–" ${dis}></td>
     <td style="text-align:center"><input type="checkbox" data-in="r-lot" data-i="${i}" ${l.lotRequired ? 'checked' : ''} ${dis} aria-label="Cere lot"></td>
-    <td style="white-space:nowrap">${ro ? '' : `<button class="linkb" data-act="r-up" data-i="${i}" title="Mută mai sus" aria-label="Mută mai sus">↑</button> <button class="linkb" data-act="r-down" data-i="${i}" title="Mută mai jos" aria-label="Mută mai jos">↓</button> <button class="linkb" style="color:var(--bad)" data-act="r-rm" data-i="${i}">Șterge</button>`}</td></tr>`; }).join('');
+    <td style="white-space:nowrap">${ro ? '' : `<button class="linkb" data-act="r-up" data-i="${i}" title="Mută mai sus" aria-label="Mută mai sus">↑</button> <button class="linkb" data-act="r-down" data-i="${i}" title="Mută mai jos" aria-label="Mută mai jos">↓</button> <button class="linkb" style="color:var(--bad)" data-act="r-rm" data-i="${i}" data-code="Ștergi din rețetă articolul ${esc(l.sku || l.name || 'fără cod')}?">Șterge</button>`}</td></tr>`; }).join('');
   return `<div class="card"><h2>${ro ? 'Rețetă' : E.origSku ? 'Modifică rețeta' : 'Rețetă nouă'}</h2>
     <div class="grid">
       <label class="f">SKU produs final<input type="text" data-in="r-sku" value="${esc(E.sku)}" inputmode="numeric" autocomplete="off" placeholder="caută după SKU, EAN sau denumire" ${dis}></label>
@@ -827,30 +843,190 @@ function viewSetari() {
     <div class="card"><h2>Sigla din antet<small>${s.logo ? 'încărcată din Setări' : CFG.logo ? 'cea inclusă în aplicație' : 'fără siglă se scrie numele firmei'}</small></h2><div class="row">
       ${logoSrc() ? `<img src="${esc(logoSrc())}" alt="Sigla" style="height:44px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fff">` : '<span class="mut small">Nicio siglă.</span>'}
       <label class="btn sec sm" style="cursor:pointer">${logoSrc() ? 'Încarcă altă imagine' : 'Încarcă imagine'}<input type="file" accept="image/png,image/jpeg,image/svg+xml" data-in="st-logo" hidden></label>
-      ${s.logo ? `<button class="btn danger sm" data-act="logo-del">${CFG.logo ? 'Revino la sigla inclusă' : 'Șterge sigla'}</button>` : ''}</div></div>
-    <div class="card"><h2>Nomenclator produse</h2><p id="nom-info" style="margin:0 0 12px">${nomInfo()}</p><div class="row">
-      <label class="btn sec sm" style="cursor:pointer">Încarcă nomenclator nou (.xls / .xlsx)<input type="file" accept=".xls,.xlsx,.csv" data-in="st-nomen" hidden></label>
-      ${S.nomen.custom ? '<button class="btn sec sm" data-act="nomen-reset" data-confirm="Confirmă revenirea">Revino la cel inclus în aplicație</button>' : ''}</div>
-      <p class="small mut" style="margin:10px 0 0">Fișierul trebuie să aibă coloanele „SKU” și „Description” (exportul WMS obișnuit). Se mai citesc „Each Quantity” (buc / bax), „Product Group” și codurile EAN.</p><div class="small" id="nom-msg" style="margin-top:6px"></div></div>`;
+      ${s.logo ? `<button class="btn danger sm" data-act="logo-del" data-code="Ștergi sigla încărcată?">${CFG.logo ? 'Revino la sigla inclusă' : 'Șterge sigla'}</button>` : ''}</div></div>`;
 }
-async function nomenUpload(file) {
-  const msg = $('#nom-msg'); msg.className = 'small mut'; msg.textContent = 'Se citește fișierul…';
+
+/* ============================ Excel: citire / scriere ============================ */
+async function needXlsx() {
+  if (window.XLSX) return;
+  try { await loadScript('xlsx.full.min.js'); } catch (e) { await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'); }
+  if (!window.XLSX) throw new Error('Biblioteca Excel nu s-a încărcat.');
+}
+const nk = v => String(v == null ? '' : v).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9#]/g, '');
+const cellStr = v => v == null ? '' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : String(r3(v))) : String(v).trim();
+async function readBook(file) {
+  await needXlsx();
+  const wb = XLSX.read(await file.arrayBuffer(), {type:'array'});
+  return wb.SheetNames.map(n => ({name:n, grid:XLSX.utils.sheet_to_json(wb.Sheets[n], {header:1, raw:true, defval:''})}));
+}
+async function saveBook(rows, sheet, name, widths) {
+  await needXlsx();
+  const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(w => ({wch:w}));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, sheet); XLSX.writeFile(wb, name);
+}
+
+/* ============================ rețete: import / export Excel ============================ */
+const isProd = n => n[3] === 'Z001' || (!n[3] && n[2] > 0);
+function impLine(R, sku, desc, qty, ppb, tip, lot, hintProd) {
+  const n = sku ? S.nomen.map.get(sku) : null;
+  const type = /^amb/i.test(tip) ? 'ambalaj' : /^prod/i.test(tip) ? 'produs' : n ? (isProd(n) ? 'produs' : 'ambalaj') : (hintProd ? 'produs' : 'ambalaj');
+  const dup = sku && R.lines.find(l => l.sku === sku);
+  if (dup) { dup.qty = r3(dup.qty + num(qty)); R.warn.push('SKU ' + sku + ' apare de mai multe ori; cantitățile au fost adunate'); return; }
+  R.lines.push({id:uid('l'), sku, name:(n ? n[1] : '') || desc, type, qty:num(qty), pcsPerBax:num(ppb) || (n ? n[2] : 0) || 0,
+    lotRequired:String(lot).trim() === '' ? type === 'produs' : /^(da|x|1|true|yes|y)$/i.test(String(lot).trim()), known:!!n});
+}
+function impHead(sku, name) { const n = S.nomen.map.get(sku); return {sku, name:(n ? n[1] : '') || name, ean:n ? n[4] || '' : '', note:'', lines:[], warn:[]}; }
+// formatul clientului: foaia "RECIPE TEMPLATE" (SKU Name / SAP #, apoi tabelul cu "SAP # of regular sku")
+function parseMdlz(grid) {
+  let hr = -1, cS = -1, cD = -1, cQ = -1, cW = -1;
+  for (let i = 0; i < grid.length && hr < 0; i++) {
+    const H = grid[i].map(nk), k = H.findIndex(x => x.includes('sap#ofregularsku'));
+    if (k >= 0) { hr = i; cS = k; cD = H.findIndex(x => x.includes('descriptionofregularsku')); cQ = H.findIndex(x => x.includes('#ofcu')); cW = H.findIndex(x => x.startsWith('netweight') && x.includes('perpiece')); }
+  }
+  if (hr < 0) return null;
+  if (cD < 0 || cQ < 0) throw new Error('„Recipe template” nerecunoscut: nu găsesc coloana de descriere sau „# of CU/Promo Unit”.');
+  let fsku = '', fname = '';
+  for (let i = 0; i < hr; i++) grid[i].forEach((c, j) => {
+    const k = nk(c), below = cellStr((grid[i + 1] || [])[j]);
+    if (k === 'sap#' && !fsku) fsku = below.replace(/^0+/, '');
+    if (k === 'skuname' && !fname) fname = below;
+  });
+  if (!fsku) throw new Error('Nu găsesc codul produsului final (celula „SAP #” din antet).');
+  const R = impHead(fsku, fname);
+  for (let i = hr + 1; i < grid.length; i++) {
+    const r = grid[i], txt = r.map(cellStr).join(' ').toLowerCase();
+    if (txt.includes('weight piece') || txt.includes('weight cse')) break;
+    if (txt.includes('also add packaging')) continue;
+    const sku = cellStr(r[cS]).replace(/^0+/, ''), desc = cellStr(r[cD]), q = num(r[cQ]);
+    if (sku === '2' && desc === '3') continue;                       // rândul cu numerotarea coloanelor
+    if ((!sku && !desc) || !(q > 0)) continue;
+    impLine(R, sku, desc, q, '', '', '', cW >= 0 && num(r[cW]) > 0);
+  }
+  return {recipes:[R], errs:[]};
+}
+// modelul aplicației: un rând pe articol
+function parseFlat(grid) {
+  const hi = grid.findIndex(r => r.some(c => nk(c) === 'skuprodusfinal')); if (hi < 0) return null;
+  const H = grid[hi].map(nk), col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
+  const cF = col('skuprodusfinal'), cFN = col('descriereprodusfinal'), cS = col('skuarticol', 'skucomponenta'), cD = col('descrierearticol', 'descrierecomponenta'),
+    cQ = col('bucprodusfinal', 'cantitateprodusfinal', 'cantitate'), cB = col('bucbax'), cT = col('tip'), cL = col('cerelot'), cO = col('observatie', 'observatii');
+  if (cQ < 0) throw new Error('lipsește coloana „Buc / produs final”.');
+  const map = new Map(), errs = [];
+  grid.slice(hi + 1).forEach((r, x) => {
+    const g = c => c < 0 ? '' : cellStr(r[c]), row = hi + x + 2, f = g(cF);
+    if (!f) { if (r.some(c => cellStr(c))) errs.push('rândul ' + row + ' sărit: lipsește SKU-ul produsului final'); return; }
+    if (!map.has(f)) map.set(f, impHead(f, g(cFN)));
+    const R = map.get(f); if (!R.name) R.name = g(cFN); if (!R.note && g(cO)) R.note = g(cO);
+    const sku = g(cS), desc = g(cD); if (!sku && !desc) return;
+    if (!(num(g(cQ)) > 0)) { R.warn.push('rândul ' + row + ' sărit: cantitate lipsă'); return; }
+    impLine(R, sku, desc, g(cQ), g(cB), g(cT), g(cL), !!sku);
+  });
+  return {recipes:Array.from(map.values()), errs};
+}
+async function recipeImport(file) {
   try {
-    if (!window.XLSX) await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
-    const wb = XLSX.read(await file.arrayBuffer(), {type:'array'}), grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:''});
-    const hi = grid.findIndex(r => r.some(c => String(c).trim().toUpperCase() === 'SKU')); if (hi < 0) throw new Error('Nu găsesc coloana „SKU”.');
-    const H = grid[hi].map(c => String(c).trim().toUpperCase()), col = n => H.indexOf(n.toUpperCase());
-    const cS = col('SKU'), cD = col('Description'), cQ = col('Each Quantity'), cG = col('Product Group'), cE6 = col('User Defined Type 6'), cE7 = col('User Defined Type 7'), cE8 = col('User Defined Type 8'), cE = col('EAN'), cC = col('Client ID');
-    if (cD < 0) throw new Error('Nu găsesc coloana „Description”.');
-    const g = (r, c) => c < 0 ? '' : String(r[c] == null ? '' : r[c]).trim(), prio = {ROMDLZ:0, ROMDLZPO:1, ROMDLZCH:2}, best = new Map();
+    const out = [], errs = [];
+    (await readBook(file)).forEach(sh => {
+      let r = null; try { r = parseMdlz(sh.grid) || parseFlat(sh.grid); } catch (e) { errs.push('Foaia „' + sh.name + '”: ' + e.message); }
+      if (r) { r.recipes.forEach(x => out.push(x)); r.errs.forEach(e => errs.push('Foaia „' + sh.name + '”: ' + e)); }
+    });
+    const by = new Map(); out.forEach(r => by.set(r.sku, r));
+    const list = Array.from(by.values()).map(r => {
+      const unk = r.lines.filter(l => l.sku && !l.known).map(l => l.sku);
+      if (unk.length) r.warn.push('nu sunt în master data: ' + unk.join(', '));
+      if (!S.nomen.map.has(r.sku)) r.warn.push('produsul final nu e în master data');
+      r.bad = /[\/\s]/.test(r.sku) ? 'SKU produs final invalid' : !r.name ? 'lipsește descrierea produsului final' : !r.lines.length ? 'niciun articol cu cantitate' : r.lines.some(l => !l.name) ? 'articol fără descriere' : '';
+      return r;
+    });
+    if (!list.length && !errs.length) errs.push('Nu am găsit nicio rețetă în fișier. Folosește „Recipe template” sau modelul din „Descarcă Excel”.');
+    S.imp = {file:file.name, list, errs}; render();
+  } catch (e) { toast('Fișierul nu a putut fi citit: ' + errMsg(e), true); }
+}
+function impCard() {
+  const I = S.imp, ok = I.list.filter(r => !r.bad);
+  return `<div class="card" style="border-color:var(--navy2);background:#f7f9fe"><h2>Import din Excel<small>${esc(I.file)}</small></h2>
+    ${I.errs.length ? '<p class="err small" style="margin:0 0 10px">' + I.errs.map(esc).join('<br>') + '</p>' : ''}
+    ${I.list.length ? `<div class="tw"><table class="t"><thead><tr><th>Produs final</th><th>Articole citite</th><th class="n">Buc / produs final</th><th>Stare</th><th></th></tr></thead><tbody>${I.list.map((r, i) => {
+      const lp = r.lines.filter(l => l.type === 'produs').length, ex = S.recipes.some(x => x.sku === r.sku);
+      return `<tr><td><span class="sku">${esc(r.sku)}</span> ${esc(r.name)}${r.warn.length ? '<div class="small" style="color:var(--warn)">' + r.warn.map(esc).join('<br>') + '</div>' : ''}</td>
+        <td><details><summary>${lp} produse, ${r.lines.length - lp} ambalaje</summary><table class="t" style="font-size:13px;margin-top:6px"><tbody>${r.lines.map(l => `<tr><td class="sku">${esc(l.sku) || '<span class="mut">fără cod</span>'}</td><td>${esc(l.name)}</td><td class="n">${fmtN(l.qty)}</td><td>${l.type === 'produs' ? 'Produs' : 'Ambalaj'}${l.lotRequired ? ' · lot' : ''}</td></tr>`).join('')}</tbody></table></details></td>
+        <td class="n">${fmtN(recipePcs(r))}</td><td>${r.bad ? '<span class="pill off">Nu se importă: ' + esc(r.bad) + '</span>' : ex ? '<span class="pill" style="background:#fff1d6;color:var(--warn)">Înlocuiește rețeta existentă</span>' : '<span class="pill">Rețetă nouă</span>'}</td>
+        <td><button class="linkb" style="color:var(--bad)" data-act="imp-rm" data-i="${i}">Scoate</button></td></tr>`; }).join('')}</tbody></table></div>` : ''}
+    <div class="row" style="margin-top:14px">${ok.length ? `<button class="btn" data-act="imp-go">Importă ${ok.length} ${ok.length === 1 ? 'rețetă' : 'rețete'}</button>` : ''}<button class="btn sec" data-act="imp-cancel">Renunță</button></div></div>`;
+}
+async function impGo(btn) {
+  const ok = S.imp.list.filter(r => !r.bad); btn.disabled = true;
+  try {
+    await Store.saveRecipes(ok.map(r => { const old = S.recipes.find(x => x.sku === r.sku);
+      return {sku:r.sku, name:r.name, ean:r.ean || '', note:r.note || (old ? old.note || '' : ''), pcsOverride:old ? old.pcsOverride || '' : '',
+        lines:r.lines.map(l => ({id:l.id, sku:l.sku || '', name:l.name, type:l.type, qty:l.qty, pcsPerBax:l.pcsPerBax, lotRequired:l.lotRequired}))}; }));
+    toast(ok.length === 1 ? 'Rețeta ' + ok[0].sku + ' a fost importată.' : ok.length + ' rețete au fost importate.'); S.imp = null; render();
+  } catch (e) { btn.disabled = false; toast('Importul nu a reușit: ' + errMsg(e), true); }
+}
+async function recipesExport() {
+  try {
+    const rows = [['SKU produs final', 'Descriere produs final', 'SKU articol', 'Descriere articol', 'Buc / produs final', 'Buc / bax', 'Tip', 'Cere lot', 'Observatie']];
+    S.recipes.slice().sort((a, b) => a.sku.localeCompare(b.sku)).forEach(r => r.lines.forEach(l => rows.push([r.sku, r.name, l.sku || '', l.name, num(l.qty), num(l.pcsPerBax) || '', l.type === 'produs' ? 'Produs' : 'Ambalaj', l.lotRequired ? 'Da' : 'Nu', r.note || ''])));
+    if (rows.length === 1) rows.push(['4324892', 'MKA 57.934KG 204CA', '4323890', 'MKA 250G MILK WHOLENUTS 14CA PROMO', 14, 14, 'Produs', 'Da', 'rand de exemplu']);
+    await saveBook(rows, 'Retete', 'retete-copacking-' + today() + '.xlsx', [16, 34, 12, 40, 16, 10, 10, 9, 28]);
+  } catch (e) { toast('Nu s-a putut genera fișierul: ' + errMsg(e), true); }
+}
+
+/* ============================ master data articole ============================ */
+function artRows() {
+  const q = S.artQ.trim(); if (q.length < 2) return '<p class="mut small" style="margin:10px 0 0">Scrie cel puțin 2 caractere ca să cauți un articol.</p>';
+  const list = nomenSearch(q, 60); if (!list.length) return '<p class="mut small" style="margin:10px 0 0">Niciun articol găsit.</p>';
+  return `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>SKU</th><th>Descriere</th><th class="n">Buc / bax</th><th>Grupă</th><th>EAN bucată</th><th>EAN bax</th></tr></thead><tbody>
+    ${list.map(r => `<tr><td class="sku">${esc(r[0])}</td><td>${esc(r[1])}</td><td class="n">${r[2] || '–'}</td><td>${esc(r[3])}</td><td>${esc(r[4])}</td><td>${esc(r[5])}</td></tr>`).join('')}</tbody></table></div>${list.length >= 60 ? '<p class="mut small" style="margin:8px 0 0">Sunt afișate primele 60 de rezultate; restrânge căutarea.</p>' : ''}`;
+}
+function nomImpCard() {
+  const I = S.nomImp;
+  return `<div style="border:1px solid var(--navy2);background:#f7f9fe;border-radius:10px;padding:14px;margin-top:14px"><b>${esc(I.file)}</b>: ${I.rows.length} articole citite — <b>${I.nNew}</b> noi, <b>${I.nChanged}</b> cu date schimbate, ${I.rows.length - I.nNew - I.nChanged} identice. Acum sunt ${S.nomen.rows.length} articole în aplicație.
+    ${I.nNew ? '<div class="small mut" style="margin-top:6px">Noi: ' + esc(I.sample) + '</div>' : ''}
+    <div class="row" style="margin-top:12px"><button class="btn" data-act="nom-merge">Adaugă și actualizează (păstrează restul)</button>
+    <button class="btn danger" data-act="nom-replace" data-code="Ștergi master data actual (${S.nomen.rows.length} articole) și rămân doar cele ${I.rows.length} din fișier?">Înlocuiește tot cu acest fișier</button><button class="btn sec" data-act="nom-cancel">Renunță</button></div></div>`;
+}
+function viewArticole() {
+  return `<div class="card"><h2>Master data articole<small id="nom-info">${nomInfo()}</small></h2>
+    ${isAdmin() ? `<div class="row"><label class="btn sec" style="cursor:pointer">Încarcă Excel<input type="file" accept=".xls,.xlsx,.xlsm,.csv" data-in="nom-file" hidden></label>
+      <button class="btn sec" data-act="nom-export">Descarcă Excel</button>
+      ${S.nomen.custom ? '<button class="btn sec" data-act="nomen-reset" data-code="Ștergi master data încărcat și revii la cel inclus în aplicație?">Revino la cel inclus în aplicație</button>' : ''}</div>
+      <p class="small mut" style="margin:10px 0 0">Merge exportul de articole din WMS (coloanele „SKU” și „Description”, plus „Each Quantity”, „Product Group”, EAN) sau fișierul din „Descarcă Excel”. După citire alegi dacă adaugi la cele existente sau înlocuiești tot.</p>` : ''}
+    ${S.nomImp ? nomImpCard() : ''}
+    <div style="margin-top:16px;max-width:520px"><input type="search" data-in="art-q" value="${esc(S.artQ)}" placeholder="Caută după SKU, EAN sau denumire" autocomplete="off"></div>
+    <div id="art-res">${artRows()}</div></div>`;
+}
+async function nomenPick(file) {
+  toast('Se citește fișierul…');
+  try {
+    const grid = (await readBook(file))[0].grid, hi = grid.findIndex(r => r.some(c => nk(c) === 'sku')); if (hi < 0) throw new Error('nu găsesc coloana „SKU”.');
+    const H = grid[hi].map(nk), col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
+    const cS = col('sku'), cD = col('description', 'descriere', 'descriereprodus', 'denumire'), cQ = col('eachquantity', 'bucbax'), cG = col('productgroup', 'grupa'),
+      cE = [col('userdefinedtype7'), col('userdefinedtype6'), col('eanbucata'), col('ean')].filter(c => c >= 0), cE8 = col('userdefinedtype8', 'eanbax'), cC = col('clientid');
+    if (cD < 0) throw new Error('nu găsesc coloana „Description” / „Descriere”.');
+    const g = (r, c) => c < 0 ? '' : cellStr(r[c]), prio = {ROMDLZ:0, ROMDLZPO:1, ROMDLZCH:2}, best = new Map();
     grid.slice(hi + 1).forEach(r => { const sku = g(r, cS); if (!sku) return; const p = prio[g(r, cC)] == null ? 9 : prio[g(r, cC)]; if (best.has(sku) && best.get(sku)[0] <= p) return;
-      best.set(sku, [p, [sku, g(r, cD), parseInt(g(r, cQ), 10) || 0, g(r, cG), g(r, cE7) || g(r, cE6) || g(r, cE), g(r, cE8)]]); });
-    const rows = Array.from(best.values()).map(v => v[1]).sort((a, b) => a[0].localeCompare(b[0]));
-    if (!rows.length) throw new Error('Fișierul nu conține articole.');
-    await Store.saveNomenclator(rows, {sursa:file.name, data:today()});
-    toast('Nomenclator încărcat: ' + rows.length + ' articole.');
-    const m = $('#nom-msg'); if (m) { m.className = 'small okc'; m.textContent = 'Nomenclator încărcat: ' + rows.length + ' articole.'; }
-  } catch (e) { toast('Nomenclatorul nu s-a încărcat: ' + errMsg(e), true); const m = $('#nom-msg'); if (m) { m.className = 'small err'; m.textContent = 'Nu s-a încărcat: ' + errMsg(e); } }
+      best.set(sku, [p, [sku, g(r, cD), parseInt(g(r, cQ), 10) || 0, g(r, cG), cE.map(c => g(r, c)).find(Boolean) || '', g(r, cE8)]]); });
+    const rows = Array.from(best.values()).map(v => v[1]); if (!rows.length) throw new Error('fișierul nu conține articole.');
+    const cur = S.nomen.map, fresh = rows.filter(r => !cur.has(r[0]));
+    S.nomImp = {file:file.name, rows, nNew:fresh.length, nChanged:rows.filter(r => cur.has(r[0]) && JSON.stringify(cur.get(r[0])) !== JSON.stringify(r)).length,
+      sample:fresh.slice(0, 8).map(r => r[0] + ' ' + r[1]).join('; ') + (fresh.length > 8 ? ' …' : '')};
+    render();
+  } catch (e) { toast('Fișierul nu a putut fi citit: ' + errMsg(e), true); }
+}
+async function nomenApply(btn, replace) {
+  const I = S.nomImp; btn.disabled = true;
+  try {
+    let rows = I.rows;
+    if (!replace) { const m = new Map(S.nomen.rows.map(r => [r[0], r])); I.rows.forEach(r => { const o = m.get(r[0]); m.set(r[0], o ? r.map((v, i) => v || o[i]) : r); }); rows = Array.from(m.values()); }
+    rows = rows.slice().sort((a, b) => a[0].localeCompare(b[0]));
+    await Store.saveNomenclator(rows, {sursa:I.file, data:today()});
+    S.nomImp = null; toast('Master data salvat: ' + rows.length + ' articole.'); render();
+  } catch (e) { btn.disabled = false; toast('Nu s-a salvat: ' + errMsg(e), true); }
+}
+async function nomenExport() {
+  try { await saveBook([['SKU', 'Descriere', 'Buc / bax', 'Grupa', 'EAN bucata', 'EAN bax']].concat(S.nomen.rows.map(r => [r[0], r[1], r[2] || '', r[3], r[4], r[5]])), 'Articole', 'master-data-articole-' + today() + '.xlsx', [16, 44, 10, 8, 16, 16]); }
+  catch (e) { toast('Nu s-a putut genera fișierul: ' + errMsg(e), true); }
 }
 
 /* ============================ evenimente ============================ */
@@ -873,6 +1049,14 @@ const ACT = {
   'lot-clear': () => { S.lotHits = null; render(); },
   csv: () => exportCsv(),
   'r-new': () => edOpen(null),
+  'r-export': () => recipesExport(),
+  'imp-go': el => impGo(el),
+  'imp-cancel': () => { S.imp = null; render(); },
+  'imp-rm': el => { S.imp.list.splice(+el.dataset.i, 1); if (!S.imp.list.length && !S.imp.errs.length) S.imp = null; render(); },
+  'nom-merge': el => nomenApply(el, false),
+  'nom-replace': el => nomenApply(el, true),
+  'nom-cancel': () => { S.nomImp = null; render(); },
+  'nom-export': () => nomenExport(),
   'r-edit': el => edOpen(S.recipes.find(r => r.sku === el.dataset.sku)),
   'r-dup': el => edOpen(S.recipes.find(r => r.sku === el.dataset.sku), true),
   'r-del': async el => { try { await Store.deleteRecipe(el.dataset.sku); toast('Rețeta a fost ștearsă.'); } catch (e) { toast(errMsg(e), true); } },
@@ -892,9 +1076,21 @@ const ACT = {
   'logo-del': async () => { try { await Store.saveSettings({logo:''}); S.settings.logo = ''; render(); } catch (e) { toast(errMsg(e), true); } },
   'nomen-reset': async () => { try { await Store.resetNomenclator(); toast('S-a revenit la nomenclatorul inclus.'); } catch (e) { toast(errMsg(e), true); } }
 };
+function closeCode() { const m = $('#dc'); if (m) m.remove(); }
+function askCode(el) {            // orice ștergere se confirmă cu codul de ștergere
+  closeCode();
+  const ds = Object.assign({}, el.dataset), m = document.createElement('div'); m.className = 'modal noprint'; m.id = 'dc';
+  m.innerHTML = `<div class="card"><h2>Confirmare cu cod</h2><p style="margin:0 0 12px">${esc(ds.code || 'Confirmi ștergerea?')}</p><form data-form="code" class="grid" style="grid-template-columns:1fr">
+    <label class="f">Cod de ștergere<input type="password" id="dc-code" inputmode="numeric" autocomplete="off"></label><div class="err small" id="dc-err"></div>
+    <div class="row"><button class="btn danger" type="submit">Confirmă</button><button class="btn sec" type="button" data-act="code-close">Renunță</button></div></form></div>`;
+  m._run = () => ACT[ds.act]({dataset:ds, disabled:false});
+  document.body.appendChild(m); $('#dc-code').focus();
+}
+ACT['code-close'] = closeCode;
 document.addEventListener('click', ev => {
   const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return;
   const fn = ACT[el.dataset.act]; if (!fn) return;
+  if (el.dataset.code !== undefined) { askCode(el); return; }
   if (el.dataset.confirm && !el.classList.contains('armed')) {
     el.dataset.label = el.textContent; el.textContent = el.dataset.confirm; el.classList.add('armed');
     setTimeout(() => { if (el.isConnected) { el.textContent = el.dataset.label; el.classList.remove('armed'); } }, 4000); return;
@@ -920,6 +1116,7 @@ document.addEventListener('input', ev => {
   else if (k === 'ist-q') { S.q = el.value; if (S.lotHits) { S.lotHits = null; render(); const q = $('[data-in="ist-q"]'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } else $('#ist-body').innerHTML = istRows(); }
   else if (k === 'r-sku') { E.sku = el.value.trim(); const hit = S.nomen.map.get(E.sku); if (hit) { E.name = hit[1]; E.ean = hit[4] || ''; $('[data-in="r-fname"]').value = hit[1]; }
     const res = hit ? [] : nomenSearch(el.value, 8); $('#r-fres').innerHTML = res.length ? '<div class="res" style="max-width:560px">' + res.map(r => `<button type="button" data-act="r-pickfinal" data-sku="${esc(r[0])}"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></button>`).join('') + '</div>' : ''; }
+  else if (k === 'art-q') { S.artQ = el.value; $('#art-res').innerHTML = artRows(); }
   else if (k === 'r-fname') E.name = el.value;
   else if (k === 'r-note') E.note = el.value;
   else if (k === 'r-pcs') { E.pcsOverride = el.value; edTotals(); }
@@ -937,9 +1134,11 @@ document.addEventListener('change', ev => {
     const f = el.files[0]; if (f.size > 300 * 1024) { toast('Imaginea e prea mare (maximum 300 KB).', true); return; }
     const rd = new FileReader(); rd.onload = async () => { try { await Store.saveSettings({logo:rd.result}); S.settings.logo = rd.result; toast('Sigla a fost salvată.'); render(); } catch (e) { toast(errMsg(e), true); } }; rd.readAsDataURL(f);
   }
-  else if (k === 'st-nomen' && el.files[0]) nomenUpload(el.files[0]);
+  else if (k === 'nom-file' && el.files[0]) nomenPick(el.files[0]);
+  else if (k === 'rec-file' && el.files[0]) recipeImport(el.files[0]);
 });
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') closeCode();
   const el = ev.target; if (ev.key !== 'Enter' || !el.dataset) return;
   if (el.dataset.in === 'lot' || el.dataset.in === 'lotqty') { ev.preventDefault(); const all = $$('[data-in="lot"],[data-in="lotqty"]'), n = all[all.indexOf(el) + 1]; if (n) { n.focus(); n.select(); } else { const b = $('[data-act="f-save"]'); if (b) b.focus(); } }
   else if (el.dataset.in === 'f-qty' || el.dataset.in === 'f-lotfinal') { ev.preventDefault(); const n = $('[data-in="lot"]'); if (n && el.dataset.in === 'f-qty') n.focus(); else el.blur(); }
@@ -947,6 +1146,11 @@ document.addEventListener('keydown', ev => {
 document.addEventListener('submit', async ev => {
   const f = ev.target.dataset.form; if (!f) return; ev.preventDefault();
   const btn = $('button[type=submit]', ev.target);
+  if (f === 'code') {
+    const m = $('#dc'), inp = $('#dc-code');
+    if (inp.value !== DEL_CODE) { $('#dc-err').textContent = 'Cod greșit.'; inp.value = ''; inp.focus(); return; }
+    const run = m._run; closeCode(); run(); return;
+  }
   if (f === 'login') {
     const name = $('#l-name').value, pin = $('#l-pin').value, er = $('#l-err');
     if (!normName(name) || !pin) { er.textContent = 'Completează utilizatorul și PIN-ul.'; return; }
@@ -977,18 +1181,18 @@ const soft = () => {            // reîmprospătare fără să strice ce se tast
   if (!S.user) return;
   if (S.view === 'istoric') { const b = $('#ist-body'); if (b && !S.lotHits) b.innerHTML = istRows(); }
   else if (S.view === 'useri') { const b = $('#usr-list'); if (b && !S.ui.usrEdit && !S.ui.usrPin) b.innerHTML = usrRows(); }
-  else if (S.view === 'setari') { const b = $('#nom-info'); if (b) b.innerHTML = nomInfo(); }
+  else if (S.view === 'articole') { const b = $('#nom-info'); if (b) b.innerHTML = nomInfo(); const r = $('#art-res'); if (r) r.innerHTML = artRows(); }
   else if (S.view === 'retete' || S.view === 'pvview') render();
   else if (S.view === 'pv' && !(S.form && S.form.recipeSku)) render();
 };
 Store.init({
-  auth(user, msg) { S.user = user; S.ready = true; S.loginErr = msg || ''; if (!user) { S.form = null; S.ed = null; S.ui = {}; S.view = 'pv'; S.pvs = []; S.users = []; S.lotHits = null; } render(); },
+  auth(user, msg) { S.user = user; S.ready = true; S.loginErr = msg || ''; if (!user) { S.form = null; S.ed = null; S.ui = {}; S.view = 'pv'; S.pvs = []; S.users = []; S.lotHits = null; S.imp = null; S.nomImp = null; } render(); },
   me(user) { S.user = user; },
   settings(s) { const logoChanged = s.logo !== S.settings.logo; S.settings = s; if (S.view === 'pvview' || (S.view === 'setari' && logoChanged)) render(); },
   recipes(list) { S.recipes = list; soft(); },
   pvs(list, more) { S.pvs = list; S.pvMore = more; soft(); },
   users(list) { S.users = list; soft(); },
-  nomen(n) { setNomen(n); soft(); if (S.view === 'setari') render(); },
+  nomen(n) { setNomen(n); soft(); },
   error(e) { toast(errMsg(e), true); }
 }).catch(e => { S.ready = true; $('#app').innerHTML = '<div class="login"><div class="card"><h1>PV Copacking</h1><p class="err">Aplicația nu a pornit: ' + esc(errMsg(e)) + '</p><p class="mut small">Verifică conexiunea la internet și config.js.</p></div></div>'; });
 </script>
