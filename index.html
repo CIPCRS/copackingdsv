@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PV Copacking</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23002664'/%3E%3Ctext x='16' y='22' font-family='Arial' font-weight='700' font-size='15' fill='white' text-anchor='middle'%3EPV%3C/text%3E%3C/svg%3E">
-<meta name="claude:search" content="Aplicație de depozit pentru procese verbale de constatare la produse finale de copacking. Alegi produsul final, introduci cantitatea, aplicația încarcă rețeta, calculează cantitățile pe articole și cere lotul fiecăruia, apoi generează procesul verbal și anexa cu loturi pentru tipărire. Are rețete editabile, utilizatori cu PIN și istoric cu căutare după lot.">
+<meta name="claude:search" content="Aplicație de depozit pentru PV-uri de producție la produse finale de copacking. Alegi produsul final, introduci cantitatea, aplicația încarcă rețeta, calculează cantitățile pe articole și cere lotul fiecăruia, apoi generează procesul verbal și anexa cu loturi pentru tipărire. Are rețete editabile, utilizatori cu PIN și istoric cu căutare după lot.">
 <style>
 /* Plan: unealta de depozit, densa si linistita. Bleumarin pentru antet si actiuni, hartie alba pentru documente. */
 :root{--navy:#002664;--navy2:#0a3a8c;--bg:#f2f4f8;--card:#fff;--line:#d5dbe7;--text:#14213d;--mut:#5d6880;--ok:#17794a;--bad:#b42318;--warn:#9a5b00;--soft:#e9eef8;color-scheme:light}
@@ -113,43 +113,36 @@ table.t input,table.t select{padding:6px 8px}
 /* document */
 .docbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
 .sheets{overflow-x:auto;padding-bottom:10px}
-.sheet{background:#fff;width:210mm;min-height:297mm;margin:0 auto 16px;padding:18mm 17mm;box-shadow:0 2px 14px rgba(20,33,61,.18);color:#000;font-family:Calibri,Carlito,Arial,sans-serif;font-size:12pt;position:relative}
-.sheet .hd{display:flex;align-items:flex-end;gap:3mm;margin-bottom:11mm}
+.sheet{background:#fff;width:297mm;min-height:210mm;margin:0 auto 16px;padding:13mm 14mm;box-shadow:0 2px 14px rgba(20,33,61,.18);color:#000;font-family:Calibri,Carlito,Arial,sans-serif;font-size:12pt;position:relative}
+.sheet .hd{display:flex;align-items:flex-end;gap:3mm;margin-bottom:6mm}
 .sheet .hd .brandw{font:900 30pt/0.9 "Arial Black",Arial,sans-serif;letter-spacing:-1px}
 .sheet .hd img{height:12.5mm;display:block}
 .sheet .hd .co{font-size:13pt;line-height:1}
 .sheet h1.tt{text-align:center;font-size:14pt;font-weight:700;margin:0}
-.sheet .ctr{text-align:center;margin:1mm 0 9mm}
+.sheet .ctr{text-align:center;margin:1mm 0 4mm}
 .sheet .fill{font-weight:700;border-bottom:1px dotted #000;padding:0 2mm}
-.sheet .dots{border-bottom:1px dotted #000;min-height:8mm;margin:3mm 0 14mm;padding:0 1mm 1mm;font-weight:700;width:78%}
+.sheet .rec{display:flex;align-items:flex-end;gap:3mm;margin:0 0 5mm;font-size:11pt}
+.sheet .rec .dots{flex:0 1 90mm;border-bottom:1px dotted #000;min-height:6mm;padding:0 1mm .5mm;font-weight:700}
+.sheet .rec .pf{margin-left:auto;font-size:10.5pt}
 .sheet h3{font-size:10.5pt;margin:0 0 3mm}
-table.pv{width:100%;border-collapse:collapse}
-table.pv th,table.pv td{border:1px solid #000;padding:2mm 2mm;vertical-align:middle}
-table.pv th{font-size:11pt;height:14mm;vertical-align:bottom;text-align:center}
-table.pv td{height:15mm;font-size:11.5pt}
-table.pv td.c{text-align:center}
-table.pv td.b{font-weight:700}
-.sheet .sign{display:flex;justify-content:space-between;margin-top:5mm;font-weight:700;padding:0 2mm;min-height:30mm}
-.sheet .foot{position:absolute;left:17mm;right:17mm;bottom:11mm;font-size:8.5pt;color:#333;display:flex;justify-content:space-between}
+table.pp{width:100%;border-collapse:collapse;table-layout:fixed}
+table.pp th,table.pp td{border:1px solid #000;padding:0 1.2mm;text-align:center;vertical-align:middle;overflow:hidden}
+table.pp th{font-size:8.6pt;height:11mm;line-height:1.15;background:#eee}
+table.pp td{height:6.6mm;font-size:10pt;white-space:nowrap}
+table.pp td.b{font-weight:700}
+.sheet .sign{display:flex;justify-content:space-between;margin-top:5mm;font-weight:700;padding:0 2mm;min-height:20mm}
+.sheet .foot{position:absolute;left:14mm;right:14mm;bottom:8mm;font-size:8.5pt;color:#333;display:flex;justify-content:space-between}
 .sheet .wm{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:900 90pt Arial,sans-serif;color:rgba(180,35,24,.16);transform:rotate(-28deg);pointer-events:none}
-.sheet .meta{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:1.5mm 5mm;margin:6mm 0 6mm;font-size:11pt}
-.sheet .meta b{font-weight:700}
-table.ax{width:100%;border-collapse:collapse;font-size:10.5pt}
-table.ax th,table.ax td{border:1px solid #000;padding:1.6mm 2mm}
-table.ax th{background:#eee;font-size:9.5pt;text-align:center}
-table.ax td.n{text-align:right;white-space:nowrap}
-table.ax td.c{text-align:center}
-table.ax tr.tot td{font-weight:700;background:#f5f5f5}
 @media print{
-  @page{size:A4;margin:16mm 17mm}
+  @page{size:A4 landscape;margin:12mm 13mm}
   body{background:#fff}
   .noprint,.top,.tabs,.banner,#toast{display:none!important}
   main{max-width:none;padding:0;margin:0}
   .sheets{overflow:visible;padding:0}
   .sheet{box-shadow:none;margin:0;padding:0 .4mm;width:auto;min-height:0;page-break-after:always;break-after:page}
   .sheet:last-child{page-break-after:auto;break-after:auto}
-  .sheet .foot{position:static;margin-top:9mm}
-  table.ax tr,table.pv tr{break-inside:avoid}
+  .sheet .foot{position:static;margin-top:3mm}
+  table.pp tr{break-inside:avoid}
 }
 </style>
 </head>
@@ -318,6 +311,7 @@ class LocalStore {
     this._save(); this._emit(); return next;
   }
   async searchLot(lot) { return clean(this.db.pvs.filter(p => (p.lotKeys || []).includes(up(lot)))); }
+  async pvsBetween(a, b) { return clean(this.db.pvs.filter(p => p.date >= a && p.date <= b)); }
   morePvs() { this.pvLimit += 200; this._emit(); }
   async sendMail(doc) {            // în modul local nu există server de email: se ține doar evidența
     (this.db.mails = this.db.mails || []).push(Object.assign({id:uid('m_')}, doc, {delivery:{state:'LOCAL'}})); this._save(); this._mailEmit();
@@ -491,6 +485,7 @@ class FireStore {
   }
   watchMail(pvId, cb) { return this.fs.collection('mail').where('pvId', '==', pvId).onSnapshot(s => cb(s.docs.map(d => Object.assign({id:d.id}, d.data()))), e => this.cb.error(e)); }
   async searchLot(lot) { const s = await this.fs.collection('pvs').where('lotKeys', 'array-contains', up(lot)).limit(100).get(); return s.docs.map(d => Object.assign({id:d.id}, d.data())); }
+  async pvsBetween(a, b) { const s = await this.fs.collection('pvs').where('date', '>=', a).where('date', '<=', b).get(); return s.docs.map(d => Object.assign({id:d.id}, d.data())); }
   async saveNomenclator(rows, meta) {
     const size = 1500, n = Math.ceil(rows.length / size), old = await this.fs.doc('nomenclator/meta').get(), oldN = old.exists ? old.data().chunks || 0 : 0;
     const b = this.fs.batch();
@@ -509,7 +504,7 @@ class FireStore {
 /* ============================ starea aplicației ============================ */
 const Store = CFG.firebase ? new FireStore() : new LocalStore();
 const S = {user:null, view:'pv', recipes:[], pvs:[], pvMore:false, users:[], settings:Object.assign({}, DEFAULTS), ready:false, loginErr:'',
-  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ui:{}, artQ:'', imp:null, nomImp:null, mails:[], mailFor:null, mailUn:null, mailBusy:false};
+  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ex:null, exMsg:null, ui:{}, artQ:'', imp:null, nomImp:null, mails:[], mailFor:null, mailUn:null, mailBusy:false};
 function setNomen(n) {
   const bi = window.NOMENCLATOR_BUILTIN || {rows:[], sursa:'', data:''};
   const src = n && n.rows && n.rows.length ? n : bi;
@@ -817,34 +812,56 @@ function brandHtml(pv) {
   const first = i < 0 ? co : co.slice(0, i), rest = i < 0 ? '' : co.slice(i + 1);
   return `<div class="hd">${logoSrc() ? `<img src="${esc(logoSrc())}" alt="${esc(first)}">` : `<span class="brandw">${esc(first)}</span>`}<span class="co">${esc(rest)}</span></div>`;
 }
+/* ---- modelul RO91_Consumption: folosit si in PV-ul de productie, si in exportul Excel ---- */
+const PLANT = 'RO91';
+const CONS_HEAD = ['Production info','Year','Production week','Output lot ref','Plant/Location','Final product - article','Final product - Lotcode','Final product - BBD','Final product - Qty in cases','Component - article','Component - Lotcode','Component - Qty in cases'];
+const bbdUs = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return m ? m[2] + '/' + m[3] + '/' + m[1] : String(d || ''); };
+const lotCmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+/* grupeaza PV-urile pe produs final + lot + BBD si aduna cantitatile; componentele se aduna pe articol + lot, in baxuri */
+function consGroups(pvs, withCancelled) {
+  const G = new Map(), noBax = new Set(); let used = 0;
+  pvs.filter(p => withCancelled || p.status !== 'anulat').sort((a, b) => lotCmp(a.date || '', b.date || '') || num(a.no) - num(b.no)).forEach(p => {
+    used++;
+    const lot = up(p.lotFinal), k = [p.recipeSku, lot, p.expFinal || ''].join('|');
+    let g = G.get(k); if (!g) G.set(k, g = {sku:String(p.recipeSku || ''), name:p.productName || '', lot, exp:p.expFinal || '', year:String(p.date || '').slice(0, 4), qty:0, nos:[], comps:new Map(), ord:new Map()});
+    g.qty += num(p.qty); g.nos.push(p.no);
+    (p.lines || []).forEach(l => (l.lots || []).forEach(x => {
+      const cl = up(x.lot); if (!cl) return;
+      const sku = String(l.sku || ''), n = S.nomen.map.get(sku), ppb = num(l.pcsPerBax) || (n ? num(n[2]) : 0), ck = sku + '|' + cl;
+      if (!g.ord.has(sku)) g.ord.set(sku, g.ord.size);
+      let c = g.comps.get(ck); if (!c) g.comps.set(ck, c = {sku, lot:cl, pcs:0, cases:0, ok:true});
+      c.pcs += num(x.qty); if (ppb) c.cases += num(x.qty) / ppb; else { c.ok = false; noBax.add(sku); }
+    }));
+  });
+  const groups = Array.from(G.values()).sort((a, b) => lotCmp(a.sku, b.sku) || lotCmp(a.lot, b.lot) || lotCmp(a.exp, b.exp));
+  groups.forEach(g => {
+    g.qty = r3(g.qty); g.info = g.lot.slice(-4); g.week = g.info.slice(0, 2); g.bbd = bbdUs(g.exp); g.ref = PLANT + g.sku + g.bbd;
+    g.list = Array.from(g.comps.values()).sort((a, b) => g.ord.get(a.sku) - g.ord.get(b.sku) || lotCmp(a.lot, b.lot));
+    g.list.forEach(c => { c.pcs = r3(c.pcs); c.cases = r3(c.cases); });
+  });
+  return {groups, noBax:Array.from(noBax), used};
+}
+const PP_W = [6.2, 4.4, 6.2, 15.2, 7.6, 8, 10, 8.4, 7.6, 8, 10.4, 8];      // latimi coloane, %
+const PP_FIRST = 16, PP_NEXT = 19, PP_SIGN = 4;                           // randuri pe pagina; semnaturile ocupa cat 4 randuri
 function pvSheets(pv) {
   const wm = pv.status === 'anulat' ? '<div class="wm">ANULAT</div>' : '';
-  const empty = '<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>'.repeat(5);
-  const lotLines = pv.lines.filter(l => l.lots && l.lots.length), other = pv.lines.filter(l => !(l.lots && l.lots.length));
-  let n = 0;
-  const axRows = lotLines.map(l => l.lots.map(x => `<tr><td class="c">${++n}</td><td class="c">${esc(l.sku)}</td><td>${esc(l.name)}</td><td class="n">${fmtN(l.perUnit)}</td><td class="c"><b>${esc(x.lot)}</b></td><td class="n">${fmtBax(x.qty, l.pcsPerBax)}</td><td class="n">${fmtN(x.qty)}</td></tr>`).join('')).join('');
-  const totPcs = r3(lotLines.reduce((a, l) => a + l.total, 0));
-  const pack = S.settings.annexPackaging && other.length ? `<h3 style="margin-top:7mm">Materiale de ambalare</h3><table class="ax"><thead><tr><th style="width:9mm">Nr.</th><th style="width:22mm">Sku</th><th>Descriere</th><th style="width:26mm">Buc / produs final</th><th style="width:26mm">Cantitate bucăți</th></tr></thead><tbody>
-    ${other.map((l, i) => `<tr><td class="c">${i + 1}</td><td class="c">${esc(l.sku)}</td><td>${esc(l.name)}</td><td class="n">${fmtN(l.perUnit)}</td><td class="n">${fmtN(l.total)}</td></tr>`).join('')}</tbody></table>` : '';
-  const foot = `<div class="foot"><span>PV nr. ${esc(pv.no)} / ${dRo(pv.date)}</span><span>Întocmit în aplicație de ${esc(pv.createdBy || '')}${pv.updatedBy ? ', corectat de ' + esc(pv.updatedBy) : ''}</span></div>`;
-  return `<div class="sheet">${wm}${brandHtml(pv)}
-    <h1 class="tt">PROCES VERBAL DE CONSTATARE NR. <span class="fill">${esc(pv.no)}</span></h1>
+  const g = consGroups([pv], true).groups[0];
+  const fin = `<td>${esc(g.info)}</td><td>${esc(g.year)}</td><td>${esc(g.week)}</td><td>${esc(g.ref)}</td><td>${PLANT}</td><td class="b">${esc(g.sku)}</td><td class="b">${esc(g.lot)}</td><td>${esc(g.bbd)}</td><td class="b">${fmtN(g.qty)}</td>`;
+  const blank = '<td></td>'.repeat(9);
+  const rows = (g.list.length ? g.list : [null]).map((c, i) => `<tr>${i ? blank : fin}${c ? `<td>${esc(c.sku)}</td><td class="b">${esc(c.lot)}</td><td>${c.ok ? fmtN(c.cases) : fmtN(c.pcs) + ' buc'}</td>` : '<td></td><td></td><td></td>'}</tr>`);
+  const pages = []; let rest = rows.slice();
+  for (;;) { const cap = pages.length ? PP_NEXT : PP_FIRST;
+    if (rest.length <= cap - PP_SIGN) { pages.push(rest); break; }
+    const take = rest.length <= cap ? Math.max(1, rest.length - 2) : cap; pages.push(rest.slice(0, take)); rest = rest.slice(take); }
+  const head = `<colgroup>${PP_W.map(w => `<col style="width:${w}%">`).join('')}</colgroup><thead><tr>${CONS_HEAD.map(h => `<th>${h}</th>`).join('')}</tr></thead>`;
+  const by = `Întocmit în aplicație de ${esc(pv.createdBy || '')}${pv.updatedBy ? ', corectat de ' + esc(pv.updatedBy) : ''}`;
+  return pages.map((pg, i) => `<div class="sheet">${wm}${brandHtml(pv)}
+    <h1 class="tt">PV DE PRODUCȚIE NR. <span class="fill">${esc(pv.no)}</span>${i ? ' <span style="font-weight:400;font-size:11pt">(continuare)</span>' : ''}</h1>
     <p class="ctr">Încheiat astăzi <span class="fill">${dRo(pv.date)}</span> în depozitul ${esc(pv.location || S.settings.location)}</p>
-    <p style="margin:0">Recepție efectuată de: (Nume și Prenume)</p><div class="dots">${esc(pv.receptie)}</div>
-    <h3>MARFĂ RECEPȚIONATĂ</h3>
-    <table class="pv"><thead><tr><th style="width:13%">Serviciu</th><th style="width:13%">Sku</th><th>Descriere Produs</th><th style="width:19%">Lot</th><th style="width:12%">Cantitate bax</th><th style="width:12%">Cantitate bucăți</th></tr></thead>
-    <tbody><tr><td class="c">${esc(pv.serviciu || '')}</td><td class="c b">${esc(pv.recipeSku)}</td><td class="b">${esc(pv.productName)}</td><td class="c b">${esc(pv.lotFinal || '')}${pv.expFinal ? '<br>' + dRo(pv.expFinal) : ''}</td><td class="c b">${fmtN(pv.qty)}</td><td class="c b">${fmtN(pv.totalPcs)}</td></tr>${empty}</tbody></table>
-    <div class="sign"><span>Am predat:</span><span style="padding-right:38mm">Am primit:</span></div>
-    ${S.settings.annex && lotLines.length ? '<p style="font-size:9.5pt;margin:0">Componența produsului final și loturile utilizate: Anexa 1.</p>' : ''}${foot}</div>
-  ${S.settings.annex && (lotLines.length || pack) ? `<div class="sheet">${wm}${brandHtml(pv)}
-    <h1 class="tt">ANEXA 1 la Procesul verbal de constatare nr. ${esc(pv.no)} din ${dRo(pv.date)}</h1>
-    <p class="ctr">Componența produsului final și loturile utilizate</p>
-    <div class="meta"><span>Produs final:</span><b>${esc(pv.recipeSku)} — ${esc(pv.productName)}</b><span>Cantitate:</span><b>${fmtN(pv.qty)} bax / ${fmtN(pv.totalPcs)} buc</b>
-      <span>Lot produs final:</span><b>${esc(pv.lotFinal || '–')}${pv.expFinal ? ' · exp. ' + dRo(pv.expFinal) : ''}</b><span>Depozit:</span><b>${esc(pv.location || '')}</b></div>
-    ${lotLines.length ? `<table class="ax"><thead><tr><th style="width:9mm">Nr.</th><th style="width:19mm">Sku</th><th>Descriere articol</th><th style="width:19mm">Buc / produs final</th><th style="width:30mm">Lot</th><th style="width:25mm">Cantitate bax</th><th style="width:21mm">Cantitate bucăți</th></tr></thead>
-    <tbody>${axRows}<tr class="tot"><td colspan="6" class="n">Total bucăți</td><td class="n">${fmtN(totPcs)}</td></tr></tbody></table>` : ''}
-    ${pack}
-    <div class="sign" style="margin-top:12mm"><span>Întocmit: ${esc(pv.receptie)}</span><span style="padding-right:38mm">Verificat:</span></div>${foot}</div>` : ''}`;
+    ${i ? '' : `<div class="rec"><span>Recepție efectuată de: (Nume și Prenume)</span><span class="dots">${esc(pv.receptie)}</span><span class="pf">Produs final: <b>${esc(pv.recipeSku)}</b> — ${esc(pv.productName)}</span></div>`}
+    <table class="pp">${head}<tbody>${pg.join('')}</tbody></table>
+    ${i === pages.length - 1 ? '<div class="sign"><span>Am predat:</span><span style="padding-right:60mm">Am primit:</span></div>' : ''}
+    <div class="foot"><span>PV de producție nr. ${esc(pv.no)} / ${dRo(pv.date)}${pages.length > 1 ? ' · pagina ' + (i + 1) + ' din ' + pages.length : ''}</span><span>${by}</span></div></div>`).join('');
 }
 function curPv() {
   const a = S.pvs.find(p => p.id === S.openPv) || (S.lotHits || []).find(p => p.id === S.openPv), b = S.lastSaved && S.lastSaved.id === S.openPv ? S.lastSaved : null;
@@ -861,13 +878,7 @@ function viewDoc() {
     ${isAdmin() ? (pv.status === 'anulat' ? '<button class="btn sec" data-act="pv-status" data-s="activ">Reactivează</button>' : '<button class="btn danger" data-act="pv-status" data-s="anulat" data-code="Anulezi procesul verbal nr. ${esc(pv.no)}?">Anulează PV</button>') : ''}
     ${isAdmin() ? `<button class="btn danger" data-act="pv-del" data-code="Ștergi DEFINITIV procesul verbal nr. ${esc(pv.no)}? Nu se mai poate recupera.">Șterge definitiv</button>` : ''}</div>
     <div class="noprint small" id="mail-st" style="margin:-4px 0 14px">${mailLine()}</div>
-    <div class="sheets">${pvSheets(pv)}</div>${lotsBox(pv)}`;
-}
-function lotsBox(pv) {
-  const ls = pv.lines.filter(l => l.lots && l.lots.length); if (!ls.length) return '';
-  return `<details class="card noprint lotsbox" style="max-width:210mm;margin:0 auto 16px"><summary style="cursor:pointer;font-weight:650">Loturile articolelor din acest PV <span class="mut small" style="font-weight:500">· doar pe ecran, nu se tipăresc</span></summary>
-    <div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>SKU</th><th>Descriere</th><th>Lot</th><th class="n">Bax</th><th class="n">Bucăți</th></tr></thead><tbody>
-    ${ls.map(l => l.lots.map(x => `<tr><td class="sku">${esc(l.sku)}</td><td>${esc(l.name)}</td><td><b>${esc(x.lot)}</b></td><td class="n">${fmtBax(x.qty, l.pcsPerBax)}</td><td class="n">${fmtN(x.qty)}</td></tr>`).join('')).join('')}</tbody></table></div></details>`;
+    <div class="sheets">${pvSheets(pv)}</div>`;
 }
 
 /* ============================ email cu PV-ul ============================ */
@@ -913,17 +924,17 @@ async function needPdfLibs() {
 // PDF-ul atașat: aceleași pagini ca la tipărire, desenate ca imagine A4
 async function pvPdfB64(pv, small) {
   await needPdfLibs();
-  const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-12000px;top:0;width:210mm;background:#fff';
+  const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-12000px;top:0;width:297mm;background:#fff';
   box.innerHTML = pvSheets(pv); document.body.appendChild(box);
   try {
     const sheets = $$('.sheet', box); sheets.forEach(el => { el.style.margin = '0'; el.style.boxShadow = 'none'; });
     await Promise.all($$('img', box).map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; })));
     for (const [scale, q] of [[2, .82], [1.5, .72], [1.2, .6]]) {
-      const pdf = new window.jspdf.jsPDF({unit:'mm', format:'a4', compress:true});
+      const pdf = new window.jspdf.jsPDF({unit:'mm', format:'a4', orientation:'landscape', compress:true});
       for (let i = 0; i < sheets.length; i++) {
         const cv = await window.html2canvas(sheets[i], {scale, backgroundColor:'#ffffff', logging:false, useCORS:true});
-        let w = 210, h = cv.height / cv.width * 210; if (h > 297) { w = 210 * 297 / h; h = 297; }
-        if (i) pdf.addPage(); pdf.addImage(cv.toDataURL('image/jpeg', q), 'JPEG', (210 - w) / 2, 0, w, h);
+        let w = 297, h = cv.height / cv.width * 297; if (h > 210) { w = 297 * 210 / h; h = 210; }
+        if (i) pdf.addPage(); pdf.addImage(cv.toDataURL('image/jpeg', q), 'JPEG', (297 - w) / 2, 0, w, h);
       }
       const b64 = pdf.output('datauristring').split(',').pop();
       if (b64.length < 900000 || !small) return b64;
@@ -971,27 +982,51 @@ function istRows() {
     </tbody></table></div>
     ${!S.lotHits && S.pvMore ? '<p style="margin:12px 0 0"><button class="linkb" data-act="pv-more">Încarcă și procesele verbale mai vechi</button></p>' : ''}`;
 }
+function exMsgHtml() { const m = S.exMsg; return m ? `<p class="small ${m.bad ? 'err' : 'okc'}" style="margin:8px 0 0">${esc(m.text)}</p>${m.warn ? `<p class="small err" style="margin:4px 0 0">${esc(m.warn)}</p>` : ''}` : ''; }
 function viewIstoric() {
+  if (!S.ex) { const d = new Date(); d.setDate(d.getDate() - (d.getDay() + 6) % 7); S.ex = {from:d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()), to:today()}; }
   return `<div class="card"><h2>Procese verbale emise<small id="ist-n"></small></h2>
     <div class="row"><input type="search" data-in="ist-q" value="${esc(S.q)}" placeholder="Caută după număr, SKU, lot, dată, utilizator…" style="max-width:420px">
     <button class="btn sec sm" data-act="lot-search" title="Caută lotul exact în toate procesele verbale, inclusiv cele vechi">Caută lotul în toată arhiva</button>
     ${S.lotHits ? '<button class="btn sec sm" data-act="lot-clear">Arată tot</button>' : ''}<span style="flex:1"></span>
-    <button class="btn sec sm" data-act="csv">Export Excel (CSV)</button></div>
+</div>
+    <div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid #e8ecf3"><b class="small">Export Excel consum (${PLANT})</b>
+    <label class="small mut">de la <input type="date" data-in="ex-from" value="${esc(S.ex.from)}" style="width:auto"></label><label class="small mut">până la <input type="date" data-in="ex-to" value="${esc(S.ex.to)}" style="width:auto"></label>
+    <button class="btn sec sm" data-act="cons-x" title="Adună toate PV-urile active din interval, pe produs final și pe loturi de componente">Export Excel</button></div>
+    <div id="ex-msg">${exMsgHtml()}</div>
     ${S.lotHits ? `<p class="small okc" style="margin:10px 0 0">Rezultate din toată arhiva pentru lotul ${esc(up(S.q))}: ${S.lotHits.length}</p>` : ''}
     <div id="ist-body">${istRows()}</div></div>`;
 }
-function exportCsv() {
-  const list = (S.lotHits || S.pvs).filter(p => S.lotHits ? true : pvMatches(p, S.q.trim()));
-  const head = ['Nr PV','Data','Status','SKU produs final','Descriere produs final','Cantitate bax','Cantitate bucati','Lot produs final','Expirare produs final','Receptie efectuata de','SKU articol','Descriere articol','Lot articol','Bucati articol','Bax articol','Intocmit de'];
-  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', rows = [head.map(q).join(';')];
-  list.forEach(p => {
-    const b = [p.no, dRo(p.date), p.status || 'activ', p.recipeSku, p.productName, p.qty, fmtN(p.totalPcs), p.lotFinal, dRo(p.expFinal), p.receptie];
-    const ls = p.lines.filter(l => l.lots && l.lots.length);
-    if (!ls.length) rows.push(b.concat(['', '', '', '', '', p.createdBy]).map(q).join(';'));
-    ls.forEach(l => l.lots.forEach(x => rows.push(b.concat([l.sku, l.name, x.lot, fmtN(x.qty), l.pcsPerBax ? fmtN(x.qty / l.pcsPerBax) : '', p.createdBy]).map(q).join(';'))));
+function consSheet(groups) {
+  const ws = {}, put = (c, r, cell) => { ws[XLSX.utils.encode_cell({c, r})] = cell; };
+  CONS_HEAD.forEach((h, c) => put(c, 0, {t:'s', v:h}));
+  let r = 1;
+  groups.forEach(g => {
+    const n = r + 1;                                        // formulele din model: A=RIGHT(G,4), C=LEFT(A,2), D=E&F&H
+    put(0, r, {t:'s', v:g.info, f:`RIGHT(G${n},4)`}); put(1, r, {t:'s', v:g.year}); put(2, r, {t:'s', v:g.week, f:`LEFT(A${n},2)`, z:'#,##0'});
+    put(3, r, {t:'s', v:g.ref, f:`E${n}&F${n}&H${n}`}); put(4, r, {t:'s', v:PLANT}); put(5, r, {t:'s', v:g.sku}); put(6, r, {t:'s', v:g.lot}); put(7, r, {t:'s', v:g.bbd}); put(8, r, {t:'n', v:g.qty});
+    if (!g.list.length) r++;
+    g.list.forEach(c => { put(9, r, /^[1-9]\d*$/.test(c.sku) ? {t:'n', v:+c.sku} : {t:'s', v:c.sku}); put(10, r, {t:'s', v:c.lot}); if (c.ok) put(11, r, {t:'n', v:c.cases}); r++; });
   });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + rows.join('\r\n')], {type:'text/csv;charset=utf-8'}));
-  a.download = 'procese-verbale-copacking-' + today() + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+  ws['!ref'] = XLSX.utils.encode_range({s:{c:0, r:0}, e:{c:11, r:r - 1}});
+  ws['!cols'] = [20, 9, 16, 24, 20, 21.1, 22.8, 20, 26.7, 20, 21.4, 27.6].map(w => ({wch:w}));
+  return ws;
+}
+async function exportCons(btn) {
+  const a = S.ex.from, b = S.ex.to, say = m => { S.exMsg = m; const el = $('#ex-msg'); if (el) el.innerHTML = exMsgHtml(); };
+  if (!a || !b) { say({bad:true, text:'Alege intervalul: de la – până la.'}); return; }
+  if (a > b) { say({bad:true, text:'Data „de la” este după data „până la”.'}); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const R = consGroups(await Store.pvsBetween(a, b));
+    if (!R.groups.length) { say({bad:true, text:`Nu există procese verbale active între ${dRo(a)} și ${dRo(b)}.`}); return; }
+    await needXlsx();
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, consSheet(R.groups), 'Table1');
+    XLSX.writeFile(wb, PLANT + '_Consumption_' + (a === b ? a : a + '_' + b) + '.xlsx');
+    say({text:`Exportat ${dRo(a)} – ${dRo(b)}: ${R.used} PV ${R.used === 1 ? 'activ' : 'active'}, ${R.groups.length} ${R.groups.length === 1 ? 'produs final / lot' : 'produse finale / loturi'}, ${R.groups.reduce((n, g) => n + g.list.length, 0)} loturi de componente.`,
+      warn:R.noBax.length ? 'Fără buc/bax în rețetă sau în master data (cantitatea în baxuri a rămas goală în Excel): ' + R.noBax.join(', ') + '. Completează buc/bax la aceste articole și exportă din nou.' : ''});
+  } catch (e) { say({bad:true, text:'Exportul nu a reușit: ' + errMsg(e)}); }
+  finally { if (btn && btn.isConnected) btn.disabled = false; }
 }
 
 /* ============================ rețete ============================ */
@@ -1098,8 +1133,6 @@ function viewSetari() {
       <label class="f">Următorul număr de PV<input type="number" min="1" step="1" id="st-no" value="${esc(s.nextNo)}"></label>
       <label class="f">Depozit (apare în „în depozitul …”)<input type="text" id="st-loc" value="${esc(s.location)}"></label>
       <label class="f">Firma din antet<input type="text" id="st-co" value="${esc(s.company)}"></label>
-      <label class="f" style="flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text)"><input type="checkbox" id="st-annex" ${s.annex ? 'checked' : ''} style="width:auto"> Tipărește și Anexa 1 (articolele și loturile)</label>
-      <label class="f" style="flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text)"><input type="checkbox" id="st-pack" ${s.annexPackaging ? 'checked' : ''} style="width:auto"> Anexa include și materialele de ambalare</label>
       <div class="row" style="align-items:flex-end"><button class="btn" type="submit">Salvează setările</button></div></form></div>
     ${MAIL_ON ? `<div class="card"><h2>Trimitere PV pe email</h2><form data-form="mailcfg" class="grid" style="grid-template-columns:1fr">
       <label class="f" style="flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text)"><input type="checkbox" id="st-mailon" ${s.emailOn ? 'checked' : ''} style="width:auto"> Trimite automat procesul verbal pe email la salvare</label>
@@ -1330,7 +1363,7 @@ const ACT = {
   'pv-more': () => Store.morePvs(),
   'lot-search': async () => { const q = S.q.trim(); if (!q) { toast('Scrie lotul în căsuța de căutare.', true); return; } try { S.lotHits = (await Store.searchLot(q)).sort((a, b) => b.createdAt - a.createdAt); render(); } catch (e) { toast(errMsg(e), true); } },
   'lot-clear': () => { S.lotHits = null; render(); },
-  csv: () => exportCsv(),
+  'cons-x': el => exportCons(el),
   'r-new': () => edOpen(null),
   'r-export': () => recipesExport(),
   'imp-go': el => impGo(el),
@@ -1396,6 +1429,7 @@ document.addEventListener('input', ev => {
     if (sp) { sp.className = 'small ' + (R.err && !R.soft ? 'err' : 'mut'); sp.textContent = R.err || (R.auto ? 'lotul fără cantitate primește restul: ' + fmtN(R.auto) + ' buc' : 'loturile acoperă totalul'); }
     $$(`[data-in="lotqty"][data-line="${el.dataset.line}"]`).forEach((inp, j) => { if (String(F.lots[el.dataset.line][j].qty).trim() === '') inp.placeholder = R.auto ? fmtN(R.auto) : 'buc'; });
   }
+  else if (k === 'ex-from' || k === 'ex-to') { S.ex[k.slice(3)] = el.value; }
   else if (k === 'ist-q') { S.q = el.value; if (S.lotHits) { S.lotHits = null; render(); const q = $('[data-in="ist-q"]'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } else $('#ist-body').innerHTML = istRows(); }
   else if (k === 'r-sku') { E.sku = el.value.trim(); const hit = S.nomen.map.get(E.sku); if (hit) { E.name = hit[1]; E.ean = hit[4] || ''; $('[data-in="r-fname"]').value = hit[1]; }
     const res = hit ? [] : nomenSearch(el.value, 8); $('#r-fres').innerHTML = res.length ? '<div class="res" style="max-width:560px">' + res.map(r => `<button type="button" data-act="r-pickfinal" data-sku="${esc(r[0])}"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></button>`).join('') + '</div>' : ''; }
@@ -1463,7 +1497,7 @@ document.addEventListener('submit', async ev => {
   } else if (f === 'settings') {
     const no = parseInt($('#st-no').value, 10);
     if (!(no > 0)) { toast('Numărul de PV trebuie să fie mai mare ca 0.', true); return; }
-    try { const patch = {nextNo:no, location:$('#st-loc').value.trim(), company:$('#st-co').value.trim(), annex:$('#st-annex').checked, annexPackaging:$('#st-pack').checked}; await Store.saveSettings(patch); Object.assign(S.settings, patch); toast('Setările au fost salvate.'); } catch (e) { toast(errMsg(e), true); }
+    try { const patch = {nextNo:no, location:$('#st-loc').value.trim(), company:$('#st-co').value.trim()}; await Store.saveSettings(patch); Object.assign(S.settings, patch); toast('Setările au fost salvate.'); } catch (e) { toast(errMsg(e), true); }
   }
 });
 
