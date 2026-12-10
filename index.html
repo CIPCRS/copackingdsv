@@ -34,8 +34,8 @@ main{max-width:1180px;margin:0 auto;padding:18px}
 .grid .w2{grid-column:span 2}
 @media (max-width:520px){.grid .w2{grid-column:auto}}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:600;color:var(--mut)}
-input[type=text],input[type=number],input[type=date],input[type=password],input[type=search],select{border:1px solid #b9c2d4;border-radius:8px;padding:9px 10px;background:#fff;min-width:0;width:100%;color:var(--text);font-weight:500}
-input:focus,select:focus{outline:2px solid var(--navy2);outline-offset:1px;border-color:var(--navy2)}
+input[type=text],input[type=number],input[type=date],input[type=password],input[type=search],select,textarea{font:inherit;border:1px solid #b9c2d4;border-radius:8px;padding:9px 10px;background:#fff;min-width:0;width:100%;color:var(--text);font-weight:500}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--navy2);outline-offset:1px;border-color:var(--navy2)}
 input.bad,select.bad{border-color:var(--bad);background:#fff4f2}
 input.up{text-transform:uppercase}
 .btn{border:1px solid var(--navy);background:var(--navy);color:#fff;border-radius:8px;padding:9px 16px;font-weight:650;cursor:pointer}
@@ -165,7 +165,7 @@ const CFG = window.PV_CONFIG || {};
 const DOMAIN = CFG.loginDomain || 'pv-copacking.app';
 const ADMIN_PIN = String(CFG.adminPin || '1234');
 const DEL_CODE = String(CFG.deleteCode || '0000');   // codul cerut la orice ștergere
-const DEFAULTS = {nextNo:1, location:'DSV Bolintin Deal', company:'DSV Solutions S.R.L', logo:'', annex:false, annexPackaging:false};
+const DEFAULTS = {nextNo:1, location:'DSV Bolintin Deal', company:'DSV Solutions S.R.L', logo:'', annex:false, annexPackaging:false, emailOn:false, emailTo:[]};
 const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -234,6 +234,13 @@ const SEED_RECIPES = [{
     A('','1/4 palet plastic CHEP',1)
   ]
 }];
+
+// După ștergerea definitivă a unui PV: dacă era ultimul număr emis, contorul revine imediat după cel mai mare număr rămas.
+function nextAfterDelete(delNo, cur, restNos) {
+  if (delNo !== cur - 1) return cur;                         // s-a șters un PV mai vechi: numerele de după el rămân, contorul nu se schimbă
+  const below = restNos.filter(n => typeof n === 'number');
+  return below.length ? Math.max.apply(null, below) + 1 : delNo;
+}
 
 /* ============================ stocare: mod local ============================ */
 function h32(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
@@ -304,8 +311,19 @@ class LocalStore {
     return {id:rec.id, no};
   }
   async updatePv(id, patch) { Object.assign(this.db.pvs.find(x => x.id === id), patch); this._save(); this._emit(); }
+  async deletePv(pv) {
+    const cur = this.db.settings.nextNo || 1; this.db.pvs = this.db.pvs.filter(x => x.id !== pv.id);
+    const next = nextAfterDelete(pv.no, cur, this.db.pvs.map(x => x.no));
+    this.db.settings.nextNo = next; if (this.db.mails) this.db.mails = this.db.mails.filter(m => m.pvId !== pv.id);
+    this._save(); this._emit(); return next;
+  }
   async searchLot(lot) { return clean(this.db.pvs.filter(p => (p.lotKeys || []).includes(up(lot)))); }
   morePvs() { this.pvLimit += 200; this._emit(); }
+  async sendMail(doc) {            // în modul local nu există server de email: se ține doar evidența
+    (this.db.mails = this.db.mails || []).push(Object.assign({id:uid('m_')}, doc, {delivery:{state:'LOCAL'}})); this._save(); this._mailEmit();
+  }
+  _mailEmit() { if (this.mailW) this.mailW.cb(clean((this.db.mails || []).filter(m => m.pvId === this.mailW.pvId))); }
+  watchMail(pvId, cb) { this.mailW = {pvId, cb}; setTimeout(() => this._mailEmit(), 0); return () => { this.mailW = null; }; }
   async saveNomenclator(rows, meta) {
     this.nomen = Object.assign({rows}, meta);
     try { localStorage.setItem(this.NKEY, JSON.stringify(this.nomen)); } catch (e) { toast('Nomenclatorul e prea mare pentru memoria browserului; rămâne activ doar până închizi pagina.', true); }
@@ -456,6 +474,22 @@ class FireStore {
     return {id:pref.id, no};
   }
   async updatePv(id, patch) { await this.fs.doc('pvs/' + id).update(clean(patch)); }
+  async deletePv(pv) {
+    const top = await this.fs.collection('pvs').orderBy('no', 'desc').limit(3).get();
+    const rest = top.docs.filter(d => d.id !== pv.id).map(d => d.data().no);
+    const cref = this.fs.doc('config/app'), pref = this.fs.doc('pvs/' + pv.id);
+    return this.fs.runTransaction(async t => {
+      const c = await t.get(cref), cur = (c.exists && c.data().nextNo) || 1, next = nextAfterDelete(pv.no, cur, rest);
+      t.delete(pref); if (next !== cur) t.update(cref, {nextNo:next}); return next;
+    });
+  }
+  // emailul îl trimite funcția din Firebase (sendPvMail): aplicația scrie cererea în "mail" și PDF-ul în "mailfiles"
+  async sendMail(doc, pdfB64) {
+    const ref = this.fs.collection('mail').doc(), b = this.fs.batch();
+    b.set(this.fs.doc('mailfiles/' + ref.id), {filename:doc.attachment.filename, content:pdfB64, createdAt:doc.createdAt, createdByUid:doc.createdByUid});
+    b.set(ref, clean(doc)); await b.commit();
+  }
+  watchMail(pvId, cb) { return this.fs.collection('mail').where('pvId', '==', pvId).onSnapshot(s => cb(s.docs.map(d => Object.assign({id:d.id}, d.data()))), e => this.cb.error(e)); }
   async searchLot(lot) { const s = await this.fs.collection('pvs').where('lotKeys', 'array-contains', up(lot)).limit(100).get(); return s.docs.map(d => Object.assign({id:d.id}, d.data())); }
   async saveNomenclator(rows, meta) {
     const size = 1500, n = Math.ceil(rows.length / size), old = await this.fs.doc('nomenclator/meta').get(), oldN = old.exists ? old.data().chunks || 0 : 0;
@@ -475,7 +509,7 @@ class FireStore {
 /* ============================ starea aplicației ============================ */
 const Store = CFG.firebase ? new FireStore() : new LocalStore();
 const S = {user:null, view:'pv', recipes:[], pvs:[], pvMore:false, users:[], settings:Object.assign({}, DEFAULTS), ready:false, loginErr:'',
-  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ui:{}, artQ:'', imp:null, nomImp:null};
+  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ui:{}, artQ:'', imp:null, nomImp:null, mails:[], mailFor:null, mailUn:null, mailBusy:false};
 function setNomen(n) {
   const bi = window.NOMENCLATOR_BUILTIN || {rows:[], sursa:'', data:''};
   const src = n && n.rows && n.rows.length ? n : bi;
@@ -509,10 +543,11 @@ function shell(inner) {
 function render() {
   const app = $('#app');
   if (!S.ready) return;
-  if (!S.user) { app.innerHTML = viewLogin(); const i = $('#l-name'); if (i) i.focus(); return; }
+  if (!S.user) { mailUnwatch(); app.innerHTML = viewLogin(); const i = $('#l-name'); if (i) i.focus(); return; }
   const v = {pv:viewForm, pvview:viewDoc, istoric:viewIstoric, retete:viewRetete, reteta:viewReteta, articole:viewArticole, useri:viewUseri, setari:viewSetari}[S.view] || viewForm;
   app.innerHTML = shell(v());
   if (S.view === 'reteta') edTotals();
+  const open = S.view === 'pvview' ? curPv() : null; if (MAIL_ON && open && open.id) mailWatch(open.id); else mailUnwatch();
 }
 
 /* ============================ login + PIN ============================ */
@@ -657,7 +692,8 @@ async function formSave(btn) {
       const res = await Store.createPv(pv);
       S.lastSaved = Object.assign({}, pv, res); S.openPv = res.id; toast('Procesul verbal nr. ' + res.no + ' a fost salvat.');
     }
-    S.form = null; go('pvview');
+    const isNew = !F.id; S.form = null; go('pvview');
+    if (MAIL_ON && isNew && S.settings.emailOn && (S.settings.emailTo || []).length) sendPvMail(S.lastSaved, true);
   } catch (e) { btn.disabled = false; toast('Nu s-a salvat: ' + errMsg(e), true); }
 }
 
@@ -819,10 +855,12 @@ function viewDoc() {
   const pv = curPv(); if (!pv) return '<div class="card">Procesul verbal nu a fost găsit. <button class="linkb" data-act="go" data-v="istoric">Înapoi la istoric</button></div>';
   const mine = isAdmin() || pv.createdByUid === S.user.uid;
   return `<div class="docbar noprint"><button class="btn sec" data-act="go" data-v="istoric">← Istoric</button>
-    <button class="btn" data-act="print">Tipărește / PDF</button><button class="btn sec" data-act="pv-new">PV nou</button><span style="flex:1"></span>
+    <button class="btn" data-act="print">Tipărește</button><button class="btn sec" data-act="pv-dl" data-id="${esc(pv.id)}">Descarcă PDF</button>${mailN() ? `<button class="btn sec" data-act="pv-mail" data-confirm="Confirmă: trimite la ${mailN()} ${mailN() === 1 ? 'adresă' : 'adrese'}">Trimite pe email</button>` : ''}<button class="btn sec" data-act="pv-new">PV nou</button><span style="flex:1"></span>
     ${pv.status === 'anulat' ? '<span class="pill off">Anulat</span>' : ''}
     ${mine && pv.status !== 'anulat' ? '<button class="btn sec" data-act="pv-edit">Corectează</button>' : ''}
-    ${isAdmin() ? (pv.status === 'anulat' ? '<button class="btn sec" data-act="pv-status" data-s="activ">Reactivează</button>' : '<button class="btn danger" data-act="pv-status" data-s="anulat" data-code="Anulezi procesul verbal nr. ${esc(pv.no)}?">Anulează PV</button>') : ''}</div>
+    ${isAdmin() ? (pv.status === 'anulat' ? '<button class="btn sec" data-act="pv-status" data-s="activ">Reactivează</button>' : '<button class="btn danger" data-act="pv-status" data-s="anulat" data-code="Anulezi procesul verbal nr. ${esc(pv.no)}?">Anulează PV</button>') : ''}
+    ${isAdmin() ? `<button class="btn danger" data-act="pv-del" data-code="Ștergi DEFINITIV procesul verbal nr. ${esc(pv.no)}? Nu se mai poate recupera.">Șterge definitiv</button>` : ''}</div>
+    <div class="noprint small" id="mail-st" style="margin:-4px 0 14px">${mailLine()}</div>
     <div class="sheets">${pvSheets(pv)}</div>${lotsBox(pv)}`;
 }
 function lotsBox(pv) {
@@ -830,6 +868,93 @@ function lotsBox(pv) {
   return `<details class="card noprint lotsbox" style="max-width:210mm;margin:0 auto 16px"><summary style="cursor:pointer;font-weight:650">Loturile articolelor din acest PV <span class="mut small" style="font-weight:500">· doar pe ecran, nu se tipăresc</span></summary>
     <div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>SKU</th><th>Descriere</th><th>Lot</th><th class="n">Bax</th><th class="n">Bucăți</th></tr></thead><tbody>
     ${ls.map(l => l.lots.map(x => `<tr><td class="sku">${esc(l.sku)}</td><td>${esc(l.name)}</td><td><b>${esc(x.lot)}</b></td><td class="n">${fmtBax(x.qty, l.pcsPerBax)}</td><td class="n">${fmtN(x.qty)}</td></tr>`).join('')).join('')}</tbody></table></div></details>`;
+}
+
+/* ============================ email cu PV-ul ============================ */
+const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+const MAIL_ON = CFG.email === true;                    // funcția de email e în pauză: se activează din config.js (email: true)
+const mailN = () => MAIL_ON ? (S.settings.emailTo || []).length : 0;
+function mailLine() {
+  if (!MAIL_ON) return '';
+  const ms = (S.mails || []).slice().sort((a, b) => b.createdAt - a.createdAt), m = ms[0];
+  if (!m) return mailN() ? '<span class="mut">Email: netrimis încă.</span>' : '';
+  const st = (m.delivery && m.delivery.state) || 'PENDING', more = ms.length > 1 ? ` <span class="mut">· ${ms.length} trimiteri în total</span>` : '';
+  if (st === 'SUCCESS') { const rej = (m.delivery.info && m.delivery.info.rejected) || [];
+    return `<span class="okc">Email trimis ${dtRo(m.delivery.endTime || m.createdAt)}</span> către ${esc((m.to || []).join(', '))}, de ${esc(m.createdBy || '')}${rej.length ? ` <span class="err">· respinse de server: ${esc(rej.join(', '))}</span>` : ''}${more}`; }
+  if (st === 'ERROR') return `<span class="err">Emailul nu a fost trimis: ${esc(m.delivery.error || 'eroare necunoscută')}</span> <span class="mut">(${dtRo(m.createdAt)})</span>${more}`;
+  if (st === 'LOCAL') return `<span class="mut">Mod local: emailul nu se trimite cu adevărat (${dtRo(m.createdAt)}).</span>${more}`;
+  return `<span class="mut">Email în curs de trimitere…</span>${Date.now() - m.createdAt > 120000 ? ' <span class="err">Așteaptă de peste 2 minute: verifică dacă funcția de email (sendPvMail) este instalată în Firebase.</span>' : ''}`;
+}
+function mailUnwatch() { if (S.mailUn) { try { S.mailUn(); } catch (e) {} } S.mailUn = null; S.mailFor = null; S.mails = []; clearTimeout(S.mailT); }
+function mailWatch(id) {
+  if (S.mailFor === id) return;
+  mailUnwatch(); S.mailFor = id;
+  const paint = () => { const el = $('#mail-st'); if (el) el.innerHTML = mailLine(); };
+  S.mailUn = Store.watchMail(id, list => {
+    if (S.mailFor !== id) return;
+    S.mails = list; paint(); clearTimeout(S.mailT);
+    const m = list.slice().sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (m && !(m.delivery && /SUCCESS|ERROR|LOCAL/.test(m.delivery.state))) S.mailT = setTimeout(paint, Math.max(1000, 125000 - (Date.now() - m.createdAt)));
+  });
+}
+function mailFor(pv) {
+  const an = pv.status === 'anulat', rows = [['Proces verbal nr.', pv.no + (an ? ' (ANULAT)' : '')], ['Data', dRo(pv.date)], ['Produs final', pv.recipeSku + ' ' + pv.productName], ['Cantitate', fmtN(pv.qty) + ' bax / ' + fmtN(pv.totalPcs) + ' bucăți'],
+    ['Lot produs final', (pv.lotFinal || '–') + (pv.expFinal ? ', expiră ' + dRo(pv.expFinal) : '')], ['Recepție efectuată de', pv.receptie || ''], ['Depozit', pv.location || '']];
+  return {subject:(an ? 'ANULAT – ' : '') + 'PV nr. ' + pv.no + ' – ' + pv.recipeSku + ' ' + pv.productName + ' – ' + fmtN(pv.qty) + ' bax',
+    text:rows.map(r => r[0] + ': ' + r[1]).join('\n') + '\n\nProcesul verbal este atașat ca PDF.\nMesaj trimis automat din aplicația PV Copacking de ' + (S.user.fullName || S.user.name) + '.',
+    html:'<div style="font-family:Arial,sans-serif;font-size:14px;color:#14213d"><table cellpadding="0" cellspacing="0" style="border-collapse:collapse">' + rows.map(r => '<tr><td style="padding:3px 14px 3px 0;color:#5d6880">' + esc(r[0]) + '</td><td style="padding:3px 0"><b>' + esc(r[1]) + '</b></td></tr>').join('') +
+      '</table><p>Procesul verbal este atașat ca PDF.</p><p style="color:#5d6880;font-size:12px">Mesaj trimis automat din aplicația PV Copacking de ' + esc(S.user.fullName || S.user.name) + '.</p></div>'};
+}
+async function needPdfLibs() {
+  if (!window.html2canvas) { try { await loadScript('html2canvas.min.js'); } catch (e) { await loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'); } }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { try { await loadScript('jspdf.umd.min.js'); } catch (e) { await loadScript('https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js'); } }
+  if (!window.html2canvas || !(window.jspdf && window.jspdf.jsPDF)) throw new Error('Bibliotecile pentru PDF nu s-au încărcat.');
+}
+// PDF-ul atașat: aceleași pagini ca la tipărire, desenate ca imagine A4
+async function pvPdfB64(pv, small) {
+  await needPdfLibs();
+  const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-12000px;top:0;width:210mm;background:#fff';
+  box.innerHTML = pvSheets(pv); document.body.appendChild(box);
+  try {
+    const sheets = $$('.sheet', box); sheets.forEach(el => { el.style.margin = '0'; el.style.boxShadow = 'none'; });
+    await Promise.all($$('img', box).map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; })));
+    for (const [scale, q] of [[2, .82], [1.5, .72], [1.2, .6]]) {
+      const pdf = new window.jspdf.jsPDF({unit:'mm', format:'a4', compress:true});
+      for (let i = 0; i < sheets.length; i++) {
+        const cv = await window.html2canvas(sheets[i], {scale, backgroundColor:'#ffffff', logging:false, useCORS:true});
+        let w = 210, h = cv.height / cv.width * 210; if (h > 297) { w = 210 * 297 / h; h = 297; }
+        if (i) pdf.addPage(); pdf.addImage(cv.toDataURL('image/jpeg', q), 'JPEG', (210 - w) / 2, 0, w, h);
+      }
+      const b64 = pdf.output('datauristring').split(',').pop();
+      if (b64.length < 900000 || !small) return b64;
+    }
+    throw new Error('PDF-ul procesului verbal este prea mare pentru email.');
+  } finally { box.remove(); }
+}
+const pvFileName = pv => ('PV_' + pv.no + '_' + pv.recipeSku).replace(/[^\w.-]+/g, '_') + '.pdf';
+async function pvDownload(pv, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    toast('Se pregătește PDF-ul…');
+    const bin = atob(await pvPdfB64(pv, false)), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'})); a.download = pvFileName(pv);
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('PV-ul nr. ' + pv.no + ' a fost descărcat.');
+  } catch (e) { toast('PDF-ul nu a putut fi generat: ' + errMsg(e), true); }
+  finally { if (btn && btn.isConnected) btn.disabled = false; }
+}
+async function sendPvMail(pv, auto) {
+  if (!MAIL_ON) return;
+  const to = (S.settings.emailTo || []).slice();
+  if (!to.length) { if (!auto) toast('Nu există adrese de email în Setări.', true); return; }
+  if (S.mailBusy) return; S.mailBusy = true;
+  try {
+    toast('Se pregătește emailul…');
+    const pdf = await pvPdfB64(pv, true), fn = pvFileName(pv);
+    await Store.sendMail({to, message:mailFor(pv), attachment:{filename:fn, size:Math.round(pdf.length * .75)}, pvId:pv.id, pvNo:pv.no, createdAt:Date.now(), createdBy:S.user.name, createdByUid:S.user.uid}, pdf);
+    toast(Store.mode === 'local' ? 'Mod local: emailul nu se trimite cu adevărat.' : 'PV-ul nr. ' + pv.no + ' a fost pus la trimis către ' + to.length + (to.length === 1 ? ' adresă.' : ' adrese.'));
+  } catch (e) { toast('Emailul nu a putut fi trimis: ' + errMsg(e), true); }
+  finally { S.mailBusy = false; }
 }
 
 /* ============================ istoric ============================ */
@@ -842,7 +967,7 @@ function istRows() {
   const base = S.lotHits || S.pvs, list = base.filter(p => S.lotHits ? true : pvMatches(p, S.q.trim()));
   if (!list.length) return `<p class="mut" style="margin:14px 0 0">${base.length ? 'Niciun proces verbal nu corespunde căutării.' : 'Nu există încă procese verbale.'}</p>`;
   return `<div class="tw"><table class="t"><thead><tr><th class="n">Nr.</th><th>Data</th><th>Produs final</th><th class="n">Bax</th><th class="n">Bucăți</th><th>Lot produs final</th><th>Întocmit de</th><th></th></tr></thead><tbody>
-    ${list.map(p => `<tr class="click" data-act="pv-open" data-id="${esc(p.id)}"><td class="n"><b>${esc(p.no)}</b></td><td>${dRo(p.date)}</td><td><span class="sku">${esc(p.recipeSku)}</span> ${esc(p.productName)}</td><td class="n">${fmtN(p.qty)}</td><td class="n">${fmtN(p.totalPcs)}</td><td>${esc(p.lotFinal || '–')}</td><td>${esc(p.createdBy || '')}<div class="mut small">${dtRo(p.createdAt)}</div></td><td>${p.status === 'anulat' ? '<span class="pill off">Anulat</span>' : ''}</td></tr>`).join('')}
+    ${list.map(p => `<tr class="click" data-act="pv-open" data-id="${esc(p.id)}"><td class="n"><b>${esc(p.no)}</b></td><td>${dRo(p.date)}</td><td><span class="sku">${esc(p.recipeSku)}</span> ${esc(p.productName)}</td><td class="n">${fmtN(p.qty)}</td><td class="n">${fmtN(p.totalPcs)}</td><td>${esc(p.lotFinal || '–')}</td><td>${esc(p.createdBy || '')}<div class="mut small">${dtRo(p.createdAt)}</div></td><td style="white-space:nowrap">${p.status === 'anulat' ? '<span class="pill off">Anulat</span> ' : ''}<button class="btn sec sm" data-act="pv-dl" data-id="${esc(p.id)}" title="Descarcă procesul verbal ca PDF">PDF</button></td></tr>`).join('')}
     </tbody></table></div>
     ${!S.lotHits && S.pvMore ? '<p style="margin:12px 0 0"><button class="linkb" data-act="pv-more">Încarcă și procesele verbale mai vechi</button></p>' : ''}`;
 }
@@ -976,6 +1101,12 @@ function viewSetari() {
       <label class="f" style="flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text)"><input type="checkbox" id="st-annex" ${s.annex ? 'checked' : ''} style="width:auto"> Tipărește și Anexa 1 (articolele și loturile)</label>
       <label class="f" style="flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text)"><input type="checkbox" id="st-pack" ${s.annexPackaging ? 'checked' : ''} style="width:auto"> Anexa include și materialele de ambalare</label>
       <div class="row" style="align-items:flex-end"><button class="btn" type="submit">Salvează setările</button></div></form></div>
+    ${MAIL_ON ? `<div class="card"><h2>Trimitere PV pe email</h2><form data-form="mailcfg" class="grid" style="grid-template-columns:1fr">
+      <label class="f" style="flex-direction:row;align-items:center;gap:8px;font-size:14px;color:var(--text)"><input type="checkbox" id="st-mailon" ${s.emailOn ? 'checked' : ''} style="width:auto"> Trimite automat procesul verbal pe email la salvare</label>
+      <label class="f">Destinatari (câte o adresă pe rând)<textarea id="st-mailto" rows="4" spellcheck="false" autocapitalize="none" placeholder="nume@firma.ro">${esc((s.emailTo || []).join('\n'))}</textarea></label>
+      <p class="small mut" style="margin:0">Aceiași destinatari se folosesc și la trimiterea manuală („Trimite pe email” din pagina unui PV). Emailul are procesul verbal atașat ca PDF.${Store.mode === 'local' ? ' <b>În modul local emailurile nu se trimit.</b>' : ''}</p>
+      <div class="err small" id="st-mailerr"></div>
+      <div class="row"><button class="btn" type="submit">Salvează destinatarii</button></div></form></div>` : ''}
     <div class="card"><h2>Sigla din antet<small>${s.logo ? 'încărcată din Setări' : CFG.logo ? 'cea inclusă în aplicație' : 'fără siglă se scrie numele firmei'}</small></h2><div class="row">
       ${logoSrc() ? `<img src="${esc(logoSrc())}" alt="Sigla" style="height:44px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fff">` : '<span class="mut small">Nicio siglă.</span>'}
       <label class="btn sec sm" style="cursor:pointer">${logoSrc() ? 'Încarcă altă imagine' : 'Încarcă imagine'}<input type="file" accept="image/png,image/jpeg,image/svg+xml" data-in="st-logo" hidden></label>
@@ -1180,6 +1311,18 @@ const ACT = {
   'scan-close': () => scanClose(),
   'scan-torch': async () => { try { SC.torch = !SC.torch; await SC.stream.getVideoTracks()[0].applyConstraints({advanced:[{torch:SC.torch}]}); } catch (e) { toast('Lanterna nu e disponibilă pe această cameră.', true); } },
   print: () => { try { window.print(); } catch (e) {} },
+  'pv-mail': () => { const pv = curPv(); if (pv) sendPvMail(pv, false); },
+  'pv-dl': el => { const id = el.dataset.id, pv = S.pvs.find(p => p.id === id) || (S.lotHits || []).find(p => p.id === id) || (S.lastSaved && S.lastSaved.id === id ? S.lastSaved : null); if (pv) pvDownload(pv, el.isConnected ? el : null); },
+  'pv-del': async () => {
+    const pv = curPv(); if (!pv) return;
+    try {
+      const next = await Store.deletePv(pv);
+      if (S.lastSaved && S.lastSaved.id === pv.id) S.lastSaved = null;
+      S.pvs = S.pvs.filter(p => p.id !== pv.id); if (S.lotHits) S.lotHits = S.lotHits.filter(p => p.id !== pv.id);
+      S.settings.nextNo = next; S.openPv = null; go('istoric');
+      toast('PV-ul nr. ' + pv.no + ' a fost șters definitiv. Următorul PV va avea numărul ' + next + '.');
+    } catch (e) { toast('Nu s-a putut șterge: ' + errMsg(e), true); }
+  },
   'pv-new': () => { S.form = null; go('pv'); },
   'pv-open': el => { S.openPv = el.dataset.id; go('pvview'); },
   'pv-edit': () => { S.form = formFromPv(curPv()); go('pv'); },
@@ -1310,6 +1453,13 @@ document.addEventListener('submit', async ev => {
     if (!pinOk(d.pin)) { er.textContent = 'PIN-ul trebuie să aibă 4–8 cifre.'; return; }
     btn.disabled = true; er.textContent = '';
     try { await Store.createUser(d); toast('Utilizatorul ' + d.name + ' a fost creat.'); render(); } catch (e) { btn.disabled = false; er.textContent = errMsg(e); }
+  } else if (f === 'mailcfg') {
+    const er = $('#st-mailerr'), list = Array.from(new Set($('#st-mailto').value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))), bad = list.filter(x => !EMAIL_RE.test(x)), on = $('#st-mailon').checked;
+    if (bad.length) { er.textContent = 'Adrese greșite: ' + bad.join(', '); return; }
+    if (list.length > 30) { er.textContent = 'Maximum 30 de destinatari.'; return; }
+    if (on && !list.length) { er.textContent = 'Pentru trimiterea automată pune cel puțin o adresă.'; return; }
+    er.textContent = '';
+    try { const patch = {emailOn:on, emailTo:list}; await Store.saveSettings(patch); Object.assign(S.settings, patch); toast(list.length ? 'Destinatari salvați: ' + list.length + '.' : 'Lista de destinatari este goală.'); render(); } catch (e) { toast(errMsg(e), true); }
   } else if (f === 'settings') {
     const no = parseInt($('#st-no').value, 10);
     if (!(no > 0)) { toast('Numărul de PV trebuie să fie mai mare ca 0.', true); return; }
