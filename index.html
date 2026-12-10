@@ -1002,11 +1002,13 @@ function consSheet(groups) {
   CONS_HEAD.forEach((h, c) => put(c, 0, {t:'s', v:h}));
   let r = 1;
   groups.forEach(g => {
-    const n = r + 1;                                        // formulele din model: A=RIGHT(G,4), C=LEFT(A,2), D=E&F&H
-    put(0, r, {t:'s', v:g.info, f:`RIGHT(G${n},4)`}); put(1, r, {t:'s', v:g.year}); put(2, r, {t:'s', v:g.week, f:`LEFT(A${n},2)`, z:'#,##0'});
-    put(3, r, {t:'s', v:g.ref, f:`E${n}&F${n}&H${n}`}); put(4, r, {t:'s', v:PLANT}); put(5, r, {t:'s', v:g.sku}); put(6, r, {t:'s', v:g.lot}); put(7, r, {t:'s', v:g.bbd}); put(8, r, {t:'n', v:g.qty});
-    if (!g.list.length) r++;
-    g.list.forEach(c => { put(9, r, /^[1-9]\d*$/.test(c.sku) ? {t:'n', v:+c.sku} : {t:'s', v:c.sku}); put(10, r, {t:'s', v:c.lot}); if (c.ok) put(11, r, {t:'n', v:c.cases}); r++; });
+    (g.list.length ? g.list : [null]).forEach(c => {
+      const n = r + 1;                                      // datele produsului final se repeta pe fiecare rand; formulele din model: A=RIGHT(G,4), C=LEFT(A,2), D=E&F&H
+      put(0, r, {t:'s', v:g.info, f:`RIGHT(G${n},4)`}); put(1, r, {t:'s', v:g.year}); put(2, r, {t:'s', v:g.week, f:`LEFT(A${n},2)`, z:'#,##0'});
+      put(3, r, {t:'s', v:g.ref, f:`E${n}&F${n}&H${n}`}); put(4, r, {t:'s', v:PLANT}); put(5, r, {t:'s', v:g.sku}); put(6, r, {t:'s', v:g.lot}); put(7, r, {t:'s', v:g.bbd}); put(8, r, {t:'n', v:g.qty});
+      if (c) { put(9, r, /^[1-9]\d*$/.test(c.sku) ? {t:'n', v:+c.sku} : {t:'s', v:c.sku}); put(10, r, {t:'s', v:c.lot}); if (c.ok) put(11, r, {t:'n', v:c.cases}); }
+      r++;
+    });
   });
   ws['!ref'] = XLSX.utils.encode_range({s:{c:0, r:0}, e:{c:11, r:r - 1}});
   ws['!cols'] = [20, 9, 16, 24, 20, 21.1, 22.8, 20, 26.7, 20, 21.4, 27.6].map(w => ({wch:w}));
