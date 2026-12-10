@@ -847,8 +847,7 @@ function pvSheets(pv) {
   const wm = pv.status === 'anulat' ? '<div class="wm">ANULAT</div>' : '';
   const g = consGroups([pv], true).groups[0];
   const fin = `<td>${esc(g.info)}</td><td>${esc(g.year)}</td><td>${esc(g.week)}</td><td>${esc(g.ref)}</td><td>${PLANT}</td><td class="b">${esc(g.sku)}</td><td class="b">${esc(g.lot)}</td><td>${esc(g.bbd)}</td><td class="b">${fmtN(g.qty)}</td>`;
-  const blank = '<td></td>'.repeat(9);
-  const rows = (g.list.length ? g.list : [null]).map((c, i) => `<tr>${i ? blank : fin}${c ? `<td>${esc(c.sku)}</td><td class="b">${esc(c.lot)}</td><td>${c.ok ? fmtN(c.cases) : fmtN(c.pcs) + ' buc'}</td>` : '<td></td><td></td><td></td>'}</tr>`);
+  const rows = (g.list.length ? g.list : [null]).map((c, i) => `<tr>${fin}${c ? `<td>${esc(c.sku)}</td><td class="b">${esc(c.lot)}</td><td>${c.ok ? fmtN(c.cases) : fmtN(c.pcs) + ' buc'}</td>` : '<td></td><td></td><td></td>'}</tr>`);
   const pages = []; let rest = rows.slice();
   for (;;) { const cap = pages.length ? PP_NEXT : PP_FIRST;
     if (rest.length <= cap - PP_SIGN) { pages.push(rest); break; }
@@ -875,7 +874,7 @@ function viewDoc() {
     <button class="btn" data-act="print">Tipărește</button><button class="btn sec" data-act="pv-dl" data-id="${esc(pv.id)}">Descarcă PDF</button>${mailN() ? `<button class="btn sec" data-act="pv-mail" data-confirm="Confirmă: trimite la ${mailN()} ${mailN() === 1 ? 'adresă' : 'adrese'}">Trimite pe email</button>` : ''}<button class="btn sec" data-act="pv-new">PV nou</button><span style="flex:1"></span>
     ${pv.status === 'anulat' ? '<span class="pill off">Anulat</span>' : ''}
     ${mine && pv.status !== 'anulat' ? '<button class="btn sec" data-act="pv-edit">Corectează</button>' : ''}
-    ${isAdmin() ? (pv.status === 'anulat' ? '<button class="btn sec" data-act="pv-status" data-s="activ">Reactivează</button>' : '<button class="btn danger" data-act="pv-status" data-s="anulat" data-code="Anulezi procesul verbal nr. ${esc(pv.no)}?">Anulează PV</button>') : ''}
+    ${isAdmin() ? (pv.status === 'anulat' ? '<button class="btn sec" data-act="pv-status" data-s="activ">Reactivează</button>' : `<button class="btn danger" data-act="pv-status" data-s="anulat" data-code="Anulezi procesul verbal nr. ${esc(pv.no)}?">Anulează PV</button>`) : ''}
     ${isAdmin() ? `<button class="btn danger" data-act="pv-del" data-code="Ștergi DEFINITIV procesul verbal nr. ${esc(pv.no)}? Nu se mai poate recupera.">Șterge definitiv</button>` : ''}</div>
     <div class="noprint small" id="mail-st" style="margin:-4px 0 14px">${mailLine()}</div>
     <div class="sheets">${pvSheets(pv)}</div>`;
