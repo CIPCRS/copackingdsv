@@ -312,6 +312,10 @@ class LocalStore {
   }
   async searchLot(lot) { return clean(this.db.pvs.filter(p => (p.lotKeys || []).includes(up(lot)))); }
   async pvsBetween(a, b) { return clean(this.db.pvs.filter(p => p.date >= a && p.date <= b)); }
+  async allPvs() { return clean(this.db.pvs); }
+  async allUsers() { return this.db.users.map(u => this._pub(u)); }
+  async putRecipes(list) { const k = new Set(list.map(r => r.sku)); this.db.recipes = this.db.recipes.filter(x => !k.has(x.sku)).concat(clean(list)); this._save(); this._emit(); }
+  async putPvs(list, onStep) { const k = new Set(list.map(x => x.id)); this.db.pvs = this.db.pvs.filter(x => !k.has(x.id)).concat(clean(list)); this._save(); this._emit(); if (onStep) onStep(list.length); }
   morePvs() { this.pvLimit += 200; this._emit(); }
   async sendMail(doc) {            // în modul local nu există server de email: se ține doar evidența
     (this.db.mails = this.db.mails || []).push(Object.assign({id:uid('m_')}, doc, {delivery:{state:'LOCAL'}})); this._save(); this._mailEmit();
@@ -486,6 +490,17 @@ class FireStore {
   watchMail(pvId, cb) { return this.fs.collection('mail').where('pvId', '==', pvId).onSnapshot(s => cb(s.docs.map(d => Object.assign({id:d.id}, d.data()))), e => this.cb.error(e)); }
   async searchLot(lot) { const s = await this.fs.collection('pvs').where('lotKeys', 'array-contains', up(lot)).limit(100).get(); return s.docs.map(d => Object.assign({id:d.id}, d.data())); }
   async pvsBetween(a, b) { const s = await this.fs.collection('pvs').where('date', '>=', a).where('date', '<=', b).get(); return s.docs.map(d => Object.assign({id:d.id}, d.data())); }
+  async allPvs() { const s = await this.fs.collection('pvs').get(); return s.docs.map(d => Object.assign({id:d.id}, d.data())); }
+  async allUsers() { const s = await this.fs.collection('users').get(); return s.docs.map(d => Object.assign({uid:d.id}, d.data())); }
+  async _putAll(col, list, key, onStep) {          // scrie documentele exact cum sunt in backup, in transe de 300
+    for (let i = 0; i < list.length; i += 300) {
+      const b = this.fs.batch();
+      list.slice(i, i + 300).forEach(x => { const o = clean(x), id = String(o[key]); if (key === 'id') delete o.id; b.set(this.fs.doc(col + '/' + id), o); });
+      await b.commit(); if (onStep) onStep(Math.min(i + 300, list.length));
+    }
+  }
+  async putRecipes(list) { await this._putAll('recipes', list, 'sku'); }
+  async putPvs(list, onStep) { await this._putAll('pvs', list, 'id', onStep); }
   async saveNomenclator(rows, meta) {
     const size = 1500, n = Math.ceil(rows.length / size), old = await this.fs.doc('nomenclator/meta').get(), oldN = old.exists ? old.data().chunks || 0 : 0;
     const b = this.fs.batch();
@@ -504,7 +519,7 @@ class FireStore {
 /* ============================ starea aplicației ============================ */
 const Store = CFG.firebase ? new FireStore() : new LocalStore();
 const S = {user:null, view:'pv', recipes:[], pvs:[], pvMore:false, users:[], settings:Object.assign({}, DEFAULTS), ready:false, loginErr:'',
-  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ex:null, exMsg:null, ui:{}, artQ:'', imp:null, nomImp:null, mails:[], mailFor:null, mailUn:null, mailBusy:false};
+  nomen:{rows:[], map:new Map(), sursa:'', data:'', custom:false}, form:null, ed:null, openPv:null, lastSaved:null, q:'', lotHits:null, ex:null, exMsg:null, bk:null, bkMsg:null, ui:{}, artQ:'', imp:null, nomImp:null, mails:[], mailFor:null, mailUn:null, mailBusy:false};
 function setNomen(n) {
   const bi = window.NOMENCLATOR_BUILTIN || {rows:[], sursa:'', data:''};
   const src = n && n.rows && n.rows.length ? n : bi;
@@ -1120,10 +1135,111 @@ function viewSetari() {
       <p class="small mut" style="margin:0">Aceiași destinatari se folosesc și la trimiterea manuală („Trimite pe email” din pagina unui PV). Emailul are procesul verbal atașat ca PDF.${Store.mode === 'local' ? ' <b>În modul local emailurile nu se trimit.</b>' : ''}</p>
       <div class="err small" id="st-mailerr"></div>
       <div class="row"><button class="btn" type="submit">Salvează destinatarii</button></div></form></div>` : ''}
+    ${bkCard()}
     <div class="card"><h2>Sigla din antet<small>${s.logo ? 'încărcată din Setări' : CFG.logo ? 'cea inclusă în aplicație' : 'fără siglă se scrie numele firmei'}</small></h2><div class="row">
       ${logoSrc() ? `<img src="${esc(logoSrc())}" alt="Sigla" style="height:44px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:#fff">` : '<span class="mut small">Nicio siglă.</span>'}
       <label class="btn sec sm" style="cursor:pointer">${logoSrc() ? 'Încarcă altă imagine' : 'Încarcă imagine'}<input type="file" accept="image/png,image/jpeg,image/svg+xml" data-in="st-logo" hidden></label>
       ${s.logo ? `<button class="btn danger sm" data-act="logo-del" data-code="Ștergi sigla încărcată?">${CFG.logo ? 'Revino la sigla inclusă' : 'Șterge sigla'}</button>` : ''}</div></div>`;
+}
+
+/* ============================ backup si restaurare ============================ */
+// Backupul este un fisier JSON pe calculatorul utilizatorului, in afara Firebase: toate PV-urile, retetele, master data, setarile si lista utilizatorilor (fara PIN-uri).
+const BK_APP = 'pv-copacking', BK_MAXW = 18000;        // planul gratuit Firestore: 20.000 de scrieri pe zi
+function bkLast() {
+  const lb = S.settings.lastBackup;
+  if (!lb || !lb.at) return `<span class="${S.pvs.length ? 'err' : 'mut'}">Din aplicație nu s-a descărcat încă niciun backup.</span>`;
+  const days = Math.floor((Date.now() - lb.at) / 86400000);
+  return `<span class="${days > 31 ? 'err' : 'mut'}">Ultimul backup descărcat: ${dtRo(lb.at)}, de ${esc(lb.by || '')} (${lb.pvs == null ? '' : lb.pvs + ' PV-uri, '}${days === 0 ? 'azi' : days === 1 ? 'ieri' : 'acum ' + days + ' zile'})${days > 31 ? ' — a trecut mai mult de o lună, fă unul nou.' : '.'}</span>`;
+}
+function bkMsgHtml() { const m = S.bkMsg; return m ? `<p class="small ${m.bad ? 'err' : 'okc'}" style="margin:10px 0 0">${esc(m.text)}</p>` : ''; }
+function bkSay(m) { S.bkMsg = m; const el = $('#bk-msg'); if (el) el.innerHTML = bkMsgHtml(); }
+function bkCard() {
+  return `<div class="card"><h2>Backup și restaurare<small>copia ta, în afara Firebase</small></h2>
+    <p class="small mut" style="margin:0 0 12px">Backupul este un fișier salvat pe calculatorul tău, cu tot ce conține aplicația: toate PV-urile, rețetele, master data de articole, setările (cu sigla) și lista utilizatorilor, fără PIN-uri. Din el se poate restaura totul, inclusiv într-un proiect Firebase nou.</p>
+    <div class="row"><button class="btn" data-act="bk-download">Descarcă backup complet</button>
+      <label class="btn sec" style="cursor:pointer">Restaurează din backup<input type="file" accept=".json,application/json" data-in="bk-file" hidden></label></div>
+    <p class="small" id="bk-last" style="margin:10px 0 0">${bkLast()}</p><div id="bk-msg">${bkMsgHtml()}</div>
+    ${S.bk ? bkPreview() : ''}</div>`;
+}
+async function bkDownload(btn) {
+  btn.disabled = true; bkSay({text:'Se citesc datele…'});
+  try {
+    const pvs = await Store.allPvs(), users = await Store.allUsers(), now = new Date();
+    const data = {app:BK_APP, format:1, createdAt:now.toISOString(), createdBy:S.user.name, source:Store.mode === 'firebase' ? ((CFG.firebase && CFG.firebase.projectId) || 'firebase') : 'local',
+      counts:{pvs:pvs.length, recipes:S.recipes.length, articole:S.nomen.rows.length, users:users.length},
+      settings:clean(S.settings), recipes:clean(S.recipes), pvs,
+      nomenclator:{custom:S.nomen.custom, sursa:S.nomen.sursa, data:S.nomen.data, rows:S.nomen.rows},
+      users:users.map(u => ({name:u.name, fullName:u.fullName || '', role:u.role === 'admin' ? 'admin' : 'operator', active:u.active !== false}))};
+    const name = 'PV_Copacking_backup_' + today() + '_' + pad2(now.getHours()) + pad2(now.getMinutes()) + '.json';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type:'application/json'})); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    const lb = {at:now.getTime(), by:S.user.name, pvs:pvs.length};
+    try { await Store.saveSettings({lastBackup:lb}); S.settings.lastBackup = lb; } catch (e) {}
+    const el = $('#bk-last'); if (el) el.innerHTML = bkLast();
+    bkSay({text:`Backup descărcat: ${name} — ${pvs.length} PV-uri, ${S.recipes.length} rețete, ${S.nomen.rows.length} articole în master data, ${users.length} utilizatori. Păstrează fișierul în afara acestui calculator (de exemplu pe SharePoint sau OneDrive).`});
+  } catch (e) { bkSay({bad:true, text:'Backupul nu a reușit: ' + errMsg(e)}); }
+  finally { if (btn.isConnected) btn.disabled = false; }
+}
+async function bkPick(file) {
+  bkSay({text:'Se citește fișierul…'});
+  try {
+    let d; try { d = JSON.parse(await file.text()); } catch (e) { throw new Error('fișierul nu este un backup valid (nu poate fi citit ca JSON).'); }
+    if (!d || d.app !== BK_APP || !Array.isArray(d.pvs) || !Array.isArray(d.recipes)) throw new Error('fișierul nu este un backup făcut din PV Copacking.');
+    d.users = Array.isArray(d.users) ? d.users : []; d.settings = d.settings || {}; d.nomenclator = d.nomenclator || {rows:[]};
+    d.pvs = d.pvs.filter(x => x && x.id); d.recipes = d.recipes.filter(x => x && x.sku);
+    const cur = await Store.allPvs(), ids = new Set(cur.map(x => x.id)), skus = new Set(S.recipes.map(r => r.sku)), names = new Set(S.users.map(u => u.name));
+    const info = {pvNew:d.pvs.filter(x => !ids.has(x.id)).length, pvCur:cur.length, recNew:d.recipes.filter(r => !skus.has(r.sku)).length,
+      usersNew:d.users.filter(u => u.active !== false && u.name && !names.has(u.name)), nomRows:(d.nomenclator.rows || []).length, nomCustom:!!d.nomenclator.custom};
+    S.bk = {file:file.name, d, info, pin:'', busy:false, opt:{pvs:d.pvs.length > 0, recipes:d.recipes.length > 0, nomen:info.nomCustom && info.nomRows > 0, settings:true, users:false}};
+    S.bkMsg = null; render(); const c = $('#bk-prev'); if (c) c.scrollIntoView({block:'nearest'});
+  } catch (e) { bkSay({bad:true, text:'Restaurarea nu a pornit: ' + errMsg(e)}); }
+}
+function bkPreview() {
+  const B = S.bk, d = B.d, I = B.info, o = B.opt, dis = B.busy ? 'disabled' : '';
+  const row = (k, name, inBk, what, can) => `<tr><td style="width:34px"><input type="checkbox" data-in="bk-opt" data-k="${k}" ${o[k] ? 'checked' : ''} ${can === false ? 'disabled' : dis} aria-label="${esc(name)}" style="width:auto"></td><td><b>${name}</b></td><td>${inBk}</td><td class="small">${what}</td></tr>`;
+  const st = d.settings || {};
+  return `<div id="bk-prev" style="border:1px solid var(--navy2);background:#f7f9fe;border-radius:10px;padding:14px;margin-top:14px">
+    <b>${esc(B.file)}</b> <span class="small mut">· făcut ${esc(dtRo(Date.parse(d.createdAt)) || '')}${d.createdBy ? ' de ' + esc(d.createdBy) : ''}${d.source ? ' · sursa: ' + esc(d.source) : ''}</span>
+    <div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th></th><th>Ce se restaurează</th><th>În backup</th><th>Ce se întâmplă</th></tr></thead><tbody>
+    ${row('pvs', 'PV-uri', d.pvs.length, `${I.pvNew} nu există în aplicație și se adaugă; ${d.pvs.length - I.pvNew} există deja și se înlocuiesc cu varianta din backup. Acum sunt ${I.pvCur} PV-uri în aplicație; cele care nu sunt în backup rămân neatinse.`, d.pvs.length > 0)}
+    ${row('recipes', 'Rețete', d.recipes.length, `${I.recNew} noi; ${d.recipes.length - I.recNew} înlocuiesc rețetele cu același cod.`, d.recipes.length > 0)}
+    ${row('nomen', 'Master data articole', I.nomRows + ' articole', I.nomCustom ? 'Înlocuiește master data din aplicație cu cel din backup.' : 'Backupul a fost făcut cu master data inclus în aplicație; nu e nimic de restaurat.', I.nomCustom && I.nomRows > 0)}
+    ${row('settings', 'Setări', '', `Depozit „${esc(st.location || '')}”, firma „${esc(st.company || '')}”, ${st.logo ? 'siglă încărcată' : 'fără siglă proprie'}, următorul număr de PV ${esc(st.nextNo || '')}.`)}
+    ${row('users', 'Utilizatori', d.users.length, I.usersNew.length ? `${I.usersNew.length} nu există în aplicație: ${esc(I.usersNew.map(u => u.name).join(', '))}. Se creează cu PIN-ul temporar de mai jos; conturile existente nu se schimbă.` : 'Toți utilizatorii activi din backup există deja în aplicație.', I.usersNew.length > 0)}
+    </tbody></table></div>
+    ${I.usersNew.length ? `<label class="f" style="max-width:320px;margin-top:10px">PIN temporar pentru utilizatorii recreați (4–8 cifre)<input type="password" data-in="bk-pin" inputmode="numeric" autocomplete="new-password" value="${esc(B.pin)}" ${dis}></label>` : ''}
+    <p class="small mut" style="margin:10px 0 0">Numărul următorului PV se pune automat după cel mai mare număr de PV, ca numerotarea să nu se repete. PIN-urile nu sunt în backup.</p>
+    <div class="row" style="margin-top:12px"><button class="btn" data-act="bk-restore" data-code="Restaurezi datele bifate din ${esc(B.file)}? Datele cu aceleași coduri și numere din aplicație se înlocuiesc." ${dis}>${B.busy ? 'Se restaurează…' : 'Restaurează ce am bifat'}</button><button class="btn sec" data-act="bk-cancel" ${dis}>Renunță</button></div></div>`;
+}
+async function bkRestore() {
+  const B = S.bk; if (!B || B.busy) return;
+  const d = B.d, o = B.opt, I = B.info, done = [];
+  if (!Object.keys(o).some(k => o[k])) { bkSay({bad:true, text:'Bifează cel puțin un lucru de restaurat.'}); return; }
+  if (o.users && !pinOk(B.pin)) { bkSay({bad:true, text:'Scrie un PIN temporar de 4–8 cifre pentru utilizatorii recreați.'}); const i = $('[data-in="bk-pin"]'); if (i) i.focus(); return; }
+  const writes = (o.pvs ? d.pvs.length : 0) + (o.recipes ? d.recipes.length : 0) + (o.nomen ? Math.ceil(I.nomRows / 1500) + 1 : 0) + (o.users ? I.usersNew.length * 2 : 0) + 1;
+  if (Store.mode === 'firebase' && writes > BK_MAXW) { bkSay({bad:true, text:`Restaurarea ar face ${writes} scrieri, peste limita zilnică a planului gratuit Firebase (20.000). Restaurează pe rând: întâi fără PV-uri, apoi scrie-mi ca să împărțim PV-urile pe două zile.`}); return; }
+  B.busy = true; render(); bkSay({text:'Se restaurează…'});
+  try {
+    if (o.users) { let n = 0; for (const u of I.usersNew) { await Store.createUser({name:u.name, fullName:u.fullName || u.name, role:u.role === 'admin' ? 'admin' : 'operator', pin:B.pin}); n++; bkSay({text:`Se creează utilizatorii… ${n} din ${I.usersNew.length}`}); } done.push(n + (n === 1 ? ' utilizator creat' : ' utilizatori creați')); }
+    if (o.recipes) { await Store.putRecipes(d.recipes); done.push(d.recipes.length + ' rețete'); }
+    if (o.nomen) { await Store.saveNomenclator(d.nomenclator.rows, {sursa:d.nomenclator.sursa || B.file, data:d.nomenclator.data || today()}); done.push(I.nomRows + ' articole în master data'); }
+    if (o.pvs) {
+      // PV-urile raman legate de autorul lor: daca exista un utilizator cu acelasi nume, PV-ul primeste identificatorul lui de acum
+      const byName = new Map((await Store.allUsers()).map(u => [u.name, u.uid]));
+      const list = d.pvs.map(x => { const q = Object.assign({}, x), id = byName.get(q.createdBy); if (id) q.createdByUid = id; return q; });
+      await Store.putPvs(list, n => bkSay({text:`Se restaurează PV-urile… ${n} din ${list.length}`})); done.push(list.length + ' PV-uri');
+    }
+    const patch = {}, st = d.settings || {};
+    if (o.settings) { ['location', 'company', 'logo', 'emailOn', 'emailTo'].forEach(k => { if (st[k] !== undefined) patch[k] = st[k]; }); done.push('setările'); }
+    const maxNo = o.pvs ? d.pvs.reduce((m, x) => Math.max(m, num(x.no)), 0) : 0;
+    const next = Math.max(num(S.settings.nextNo) || 1, maxNo + 1, o.settings ? num(st.nextNo) || 1 : 1);
+    if (next !== S.settings.nextNo) patch.nextNo = next;
+    if (Object.keys(patch).length) { await Store.saveSettings(patch); Object.assign(S.settings, patch); }
+    S.bk = null; S.bkMsg = {text:`Restaurare terminată din ${B.file}: ${done.join(', ')}. Următorul PV va avea numărul ${S.settings.nextNo}.${o.users ? ' Dă utilizatorilor recreați PIN-ul temporar și spune-le să și-l schimbe.' : ''}`}; render();
+  } catch (e) {
+    B.busy = false; render();
+    bkSay({bad:true, text:'Restaurarea s-a oprit' + (done.length ? ' (până aici s-au restaurat: ' + done.join(', ') + ')' : '') + ': ' + errMsg(e) + (/permission-denied/.test((e && e.code) || '') ? ' Publică în consola Firebase regulile Firestore noi (firestore.rules) și încearcă din nou.' : ' Poți relua restaurarea; ce s-a scris deja nu se dublează.')});
+  }
 }
 
 /* ============================ Excel: citire / scriere ============================ */
@@ -1367,6 +1483,9 @@ const ACT = {
   'u-save': async el => { const patch = {fullName:$('#ue-full').value.trim(), role:$('#ue-role').value}; try { await Store.updateUser(el.dataset.id, patch); if (el.dataset.id === S.user.uid) Object.assign(S.user, patch); S.ui.usrEdit = null; toast('Utilizator actualizat.'); render(); } catch (e) { toast(errMsg(e), true); } },
   'u-pinsave': async el => { const pin = $('#up-pin').value; if (!pinOk(pin)) { toast('PIN-ul trebuie să aibă 4–8 cifre.', true); return; } el.disabled = true; try { await Store.resetPin(el.dataset.id, pin); S.ui.usrPin = null; toast('PIN-ul a fost schimbat.'); render(); } catch (e) { el.disabled = false; toast(errMsg(e), true); } },
   'u-active': async el => { const u = S.users.find(x => x.uid === el.dataset.id); try { await Store.updateUser(u.uid, {active:!u.active}); toast(u.active ? 'Utilizator dezactivat.' : 'Utilizator activat.'); } catch (e) { toast(errMsg(e), true); } },
+  'bk-download': el => bkDownload(el),
+  'bk-restore': () => bkRestore(),
+  'bk-cancel': () => { S.bk = null; S.bkMsg = null; render(); },
   'logo-del': async () => { try { await Store.saveSettings({logo:''}); S.settings.logo = ''; render(); } catch (e) { toast(errMsg(e), true); } },
   'nomen-reset': async () => { try { await Store.resetNomenclator(); toast('S-a revenit la nomenclatorul inclus.'); } catch (e) { toast(errMsg(e), true); } }
 };
@@ -1402,6 +1521,7 @@ document.addEventListener('input', ev => {
   else if (k === 'f-receptie') F.receptie = el.value;
   else if (k === 'lot') F.lots[el.dataset.line][i].lot = el.value;
   else if (k === 'ex-from' || k === 'ex-to') { S.ex[k.slice(3)] = el.value; }
+  else if (k === 'bk-pin' && S.bk) S.bk.pin = el.value;
   else if (k === 'ist-q') { S.q = el.value; if (S.lotHits) { S.lotHits = null; render(); const q = $('[data-in="ist-q"]'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } else $('#ist-body').innerHTML = istRows(); }
   else if (k === 'r-sku') { E.sku = el.value.trim(); const hit = S.nomen.map.get(E.sku); if (hit) { E.name = hit[1]; E.ean = hit[4] || ''; $('[data-in="r-fname"]').value = hit[1]; }
     const res = hit ? [] : nomenSearch(el.value, 8); $('#r-fres').innerHTML = res.length ? '<div class="res" style="max-width:560px">' + res.map(r => `<button type="button" data-act="r-pickfinal" data-sku="${esc(r[0])}"><span>${esc(r[0])}</span><span>${esc(r[1])}</span></button>`).join('') + '</div>' : ''; }
@@ -1425,6 +1545,8 @@ document.addEventListener('change', ev => {
     const rd = new FileReader(); rd.onload = async () => { try { await Store.saveSettings({logo:rd.result}); S.settings.logo = rd.result; toast('Sigla a fost salvată.'); render(); } catch (e) { toast(errMsg(e), true); } }; rd.readAsDataURL(f);
   }
   else if (k === 'nom-file' && el.files[0]) nomenPick(el.files[0]);
+  else if (k === 'bk-file' && el.files[0]) bkPick(el.files[0]);
+  else if (k === 'bk-opt' && S.bk) S.bk.opt[el.dataset.k] = el.checked;
   else if (k === 'rec-file' && el.files[0]) recipeImport(el.files[0]);
 });
 document.addEventListener('keydown', ev => {
@@ -1483,7 +1605,7 @@ const soft = () => {            // reîmprospătare fără să strice ce se tast
   else if (S.view === 'pv' && !(S.form && S.form.recipeSku)) render();
 };
 Store.init({
-  auth(user, msg) { scanClose(); S.user = user; S.ready = true; S.loginErr = msg || ''; if (!user) { S.form = null; S.ed = null; S.ui = {}; S.view = 'pv'; S.pvs = []; S.users = []; S.lotHits = null; S.imp = null; S.nomImp = null; } render(); },
+  auth(user, msg) { scanClose(); S.user = user; S.ready = true; S.loginErr = msg || ''; if (!user) { S.form = null; S.ed = null; S.ui = {}; S.view = 'pv'; S.pvs = []; S.users = []; S.lotHits = null; S.imp = null; S.nomImp = null; S.bk = null; S.bkMsg = null; } render(); },
   me(user) { S.user = user; },
   settings(s) { const logoChanged = s.logo !== S.settings.logo; S.settings = s; if (S.view === 'pvview' || (S.view === 'setari' && logoChanged)) render(); },
   recipes(list) { S.recipes = list; soft(); },
