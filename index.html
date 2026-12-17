@@ -1010,6 +1010,18 @@ function consSheet(groups) {
   ws['!cols'] = [20, 9, 16, 24, 20, 21.1, 22.8, 20, 26.7, 20, 21.4, 27.6].map(w => ({wch:w}));
   return ws;
 }
+/* numele fisierului: RO91_consumption report_<an>_w<saptamana>; pe mai multe saptamani: _w22-w26; peste an: _2026_w52-2027_w01.
+   Saptamana si anul sunt cele ISO (saptamana incepe luni; saptamana 1 este cea care contine prima joi din an). */
+function isoWeek(iso) {
+  const p = String(iso).split('-').map(Number), t = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  return {y:t.getUTCFullYear(), w:Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7)};
+}
+function consFileName(a, b) {
+  const A = isoWeek(a), B = isoWeek(b), w = x => 'w' + pad2(x.w);
+  const part = A.y === B.y ? A.y + '_' + (A.w === B.w ? w(A) : w(A) + '-' + w(B)) : A.y + '_' + w(A) + '-' + B.y + '_' + w(B);
+  return PLANT + '_consumption report_' + part + '.xlsx';
+}
 async function exportCons(btn) {
   const a = S.ex.from, b = S.ex.to, say = m => { S.exMsg = m; const el = $('#ex-msg'); if (el) el.innerHTML = exMsgHtml(); };
   if (!a || !b) { say({bad:true, text:'Alege intervalul: de la – până la.'}); return; }
@@ -1020,8 +1032,9 @@ async function exportCons(btn) {
     if (!R.groups.length) { say({bad:true, text:`Nu există procese verbale active între ${dRo(a)} și ${dRo(b)}.`}); return; }
     await needXlsx();
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, consSheet(R.groups), 'Table1');
-    XLSX.writeFile(wb, PLANT + '_Consumption_' + (a === b ? a : a + '_' + b) + '.xlsx');
-    say({text:`Exportat ${dRo(a)} – ${dRo(b)}: ${R.used} PV ${R.used === 1 ? 'activ' : 'active'}, ${R.groups.length} ${R.groups.length === 1 ? 'produs final / lot' : 'produse finale / loturi'}, ${R.groups.reduce((n, g) => n + g.list.length, 0)} loturi de componente.`});
+    const fname = consFileName(a, b);
+    XLSX.writeFile(wb, fname);
+    say({text:`Exportat ${dRo(a)} – ${dRo(b)}: ${R.used} PV ${R.used === 1 ? 'activ' : 'active'}, ${R.groups.length} ${R.groups.length === 1 ? 'produs final / lot' : 'produse finale / loturi'}, ${R.groups.reduce((n, g) => n + g.list.length, 0)} loturi de componente. Fișier: ${fname}`});
   } catch (e) { say({bad:true, text:'Exportul nu a reușit: ' + errMsg(e)}); }
   finally { if (btn && btn.isConnected) btn.disabled = false; }
 }
