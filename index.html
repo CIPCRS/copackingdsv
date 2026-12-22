@@ -602,13 +602,13 @@ function formSetRecipe(sku) {
   const F = S.form, r = S.recipes.find(x => x.sku === sku);
   F.recipeSku = r ? sku : ''; F.name = r ? r.name : ''; F.ean = r ? r.ean || '' : ''; F.recipeVer = recVer(r);
   F.lines = r ? clean(r.lines) : []; F.lots = {};
-  F.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = [{lot:''}]; });
+  F.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = [{lot:'', qty:''}]; });
 }
 function formFromPv(pv) {
   const F = newForm();
   Object.assign(F, {id:pv.id, no:pv.no, recipeSku:pv.recipeSku, recipeVer:pv.recipeVer || 1, name:pv.productName, ean:pv.ean || '', qty:String(pv.qty), date:pv.date, lotFinal:pv.lotFinal || '', expFinal:pv.expFinal || '', receptie:pv.receptie || ''});
   F.lines = pv.lines.map(l => ({id:l.id, sku:l.sku, name:l.name, type:l.type, qty:l.perUnit, pcsPerBax:l.pcsPerBax, lotRequired:l.lotRequired}));
-  pv.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = (l.lots || []).length ? l.lots.map(x => ({lot:x.lot})) : [{lot:''}]; });
+  pv.lines.forEach(l => { if (l.lotRequired) { const a = l.lots || []; F.lots[l.id] = a.length > 1 ? a.map(x => ({lot:x.lot, qty:x.qty == null ? '' : String(x.qty)})) : [{lot:(a[0] || {}).lot || '', qty:''}]; } });
   return F;
 }
 // PV nou pe alta versiune a retetei decat ultima: componentele vin din versiunea aleasa; loturile deja scrise raman la articolele comune
@@ -618,7 +618,7 @@ function formSetVersion(v) {
   F.lines.forEach(l => { if (F.lots[l.id]) prev[l.sku || l.name] = F.lots[l.id]; });
   F.recipeVer = src === r ? recVer(r) : h.ver; F.name = src.name || r.name; F.ean = src.ean || r.ean || '';
   F.lines = clean(src.lines || []); F.lots = {};
-  F.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = prev[l.sku || l.name] || [{lot:''}]; });
+  F.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = prev[l.sku || l.name] || [{lot:'', qty:''}]; });
 }
 const dMs = ms => ms ? dtRo(ms).slice(0, 10) : '–';
 function formVer() {            // lista de versiuni apare doar la PV nou si doar daca reteta are versiuni vechi
@@ -630,8 +630,25 @@ function formVer() {            // lista de versiuni apare doar la PV nou si doa
     ${F.recipeVer !== cur ? `<p class="small" style="margin:6px 0 0;color:var(--warn);font-weight:600">PV-ul se face pe versiunea veche V${F.recipeVer}, nu pe ultima (V${cur}). Verifică articolele de mai jos.</p>` : ''}`;
 }
 const fQty = () => { const q = parseInt(S.form.qty, 10); return q > 0 ? q : 0; };
-function lineLots(l) {
-  return (S.form.lots[l.id] || []).map(x => ({lot:up(x.lot)})).filter(x => x.lot);
+// imparte bucatile unei componente pe loturile ei: un lot = tot; mai multe = cele scrise, iar un singur lot lasat gol primeste restul
+function resolveLots(l, total) {
+  const arr = S.form.lots[l.id] || [];
+  if (arr.length <= 1) return {lots:[{lot:up((arr[0] || {}).lot), qty:total}], rest:0, err:''};
+  const empty = arr.filter(x => String(x.qty == null ? '' : x.qty).trim() === ''), sum = r3(arr.reduce((a, x) => a + num(x.qty), 0));
+  if (arr.some(x => String(x.qty == null ? '' : x.qty).trim() !== '' && num(x.qty) <= 0)) return {lots:[], rest:r3(total - sum), err:'Cantitățile pe lot trebuie să fie mai mari ca 0.'};
+  if (empty.length > 1) return {lots:[], rest:r3(total - sum), soft:true, err:'Scrie bucățile pe loturi; un singur lot poate rămâne gol și primește restul.'};
+  if (empty.length === 1) {
+    const rest = r3(total - sum); if (rest <= 0) return {lots:[], rest, err:'Loturile depășesc totalul de ' + fmtN(total) + ' buc.'};
+    return {lots:arr.map(x => ({lot:up(x.lot), qty:x === empty[0] ? rest : num(x.qty)})), rest:0, auto:rest, err:''};
+  }
+  if (sum !== total) return {lots:[], rest:r3(total - sum), err:'Suma pe loturi este ' + fmtN(sum) + ', trebuie ' + fmtN(total) + ' buc.'};
+  return {lots:arr.map(x => ({lot:up(x.lot), qty:num(x.qty)})), rest:0, err:''};
+}
+const lineSplit = l => l.lotRequired && num(l.qty) > 0 && (S.form.lots[l.id] || []).length > 1;     // se cer bucati pe lot doar aici
+function lineLots(l, Q) {
+  const arr = S.form.lots[l.id] || [];
+  if (!(num(l.qty) > 0)) return arr.map(x => ({lot:up(x.lot)})).filter(x => x.lot);             // articol fara cantitate in reteta: doar loturile
+  return resolveLots(l, r3(num(l.qty) * Q)).lots.filter(x => x.lot);
 }
 function viewForm() {
   if (!S.form) S.form = newForm();
@@ -659,22 +676,25 @@ function formSum() {
     <div><span>Cantitate produs final</span><b>${Q ? Q : '–'}</b></div></div>`;
 }
 function formLines() {
-  const F = S.form; if (!F.recipeSku) return '';
+  const F = S.form, Q = fQty(); if (!F.recipeSku) return '';
+  const hasQ = F.lines.some(l => num(l.qty) > 0), cols = hasQ ? 6 : 3;                             // coloanele de cantitati apar doar daca reteta are cantitati
+  const restTxt = (R, Q) => R.err || (R.auto ? 'lotul fără cantitate primește restul: ' + fmtN(R.auto) + ' buc' : Q ? 'loturile acoperă totalul' : 'scrie bucățile din fiecare lot');
   const row = l => {
-    let lotCell = '<span class="mut small">fără lot</span>';
+    const per = num(l.qty), total = r3(per * Q); let lotCell = '<span class="mut small">fără lot</span>';
     if (l.lotRequired) {
-      const arr = F.lots[l.id] || (F.lots[l.id] = [{lot:''}]), multi = arr.length > 1;
+      const arr = F.lots[l.id] || (F.lots[l.id] = [{lot:'', qty:''}]), multi = arr.length > 1, split = lineSplit(l), R = split && Q ? resolveLots(l, total) : {err:'', rest:0};
       lotCell = arr.map((x, i) => `<div class="lotrow"><input type="text" class="lot up" data-in="lot" data-line="${esc(l.id)}" data-i="${i}" value="${esc(x.lot)}" placeholder="Lot${multi ? ' ' + (i + 1) : ''}" autocomplete="off" spellcheck="false" enterkeyhint="next">${camOk() ? `<button class="cam" data-act="scan" data-line="${esc(l.id)}" data-i="${i}" title="Scanează lotul cu camera" aria-label="Scanează lotul cu camera">${CAM_ICO}</button>` : ''}
-        ${multi ? `<button class="x" data-act="lot-del" data-line="${esc(l.id)}" data-i="${i}" title="Șterge lotul" aria-label="Șterge lotul">×</button>` : ''}</div>`).join('')
-        + `<div class="row"><button class="linkb" data-act="lot-add" data-line="${esc(l.id)}">+ alt lot</button></div>`;
+        ${split ? `<input type="number" class="lq" min="0" step="any" data-in="lotqty" data-line="${esc(l.id)}" data-i="${i}" value="${esc(x.qty == null ? '' : x.qty)}" placeholder="${R.auto && String(x.qty == null ? '' : x.qty).trim() === '' ? fmtN(R.auto) : 'buc'}" title="Bucăți din acest lot" aria-label="Bucăți din lotul ${i + 1}">` : ''}${multi ? `<button class="x" data-act="lot-del" data-line="${esc(l.id)}" data-i="${i}" title="Șterge lotul" aria-label="Șterge lotul">×</button>` : ''}</div>`).join('')
+        + `<div class="row"><button class="linkb" data-act="lot-add" data-line="${esc(l.id)}">+ alt lot</button><span class="small ${R.err && !R.soft ? 'err' : 'mut'}" data-rest="${esc(l.id)}">${split ? esc(restTxt(R, Q)) : ''}</span></div>`;
     }
-    return `<tr><td class="sku cf">${esc(l.sku) || '<span class="mut">fără cod</span>'}</td><td class="cf">${esc(l.name)}</td><td class="cf${l.lotRequired ? '' : ' nolot'}" style="min-width:260px">${lotCell}</td></tr>`;
+    const qc = hasQ ? `<td class="n" data-l="Pe unitate">${per ? fmtN(per) : '–'}</td><td class="n" data-l="Total buc"><b>${Q && per ? fmtN(total) : '–'}</b></td><td class="n" data-l="Bax">${Q && per ? fmtBax(total, l.pcsPerBax) : '–'}</td>` : '';
+    return `<tr><td class="sku cf">${esc(l.sku) || '<span class="mut">fără cod</span>'}</td><td class="cf">${esc(l.name)}</td>${qc}<td class="cf${l.lotRequired ? '' : ' nolot'}" style="min-width:260px">${lotCell}</td></tr>`;
   };
   const lot = F.lines.filter(l => l.lotRequired), rest = F.lines.filter(l => !l.lotRequired);
   return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">Articole din rețetă<small>${F.lines.length} articole · lot obligatoriu la ${lot.length}</small></h2>${lot.length && camOk() ? '<button class="btn sec sm" data-act="scan-all">Scanează următorul lot cu camera</button>' : ''}</div>
-    <div class="tw"><table class="t stack"><thead><tr><th>SKU</th><th>Descriere</th><th>Lot</th></tr></thead><tbody>
-    ${lot.length ? '<tr class="sec"><td colspan="3">Articole cu lot</td></tr>' + lot.map(row).join('') : ''}
-    ${rest.length ? '<tr class="sec"><td colspan="3">Materiale fără lot</td></tr>' + rest.map(row).join('') : ''}
+    <div class="tw"><table class="t stack"><thead><tr><th>SKU</th><th>Descriere</th>${hasQ ? '<th class="n">Buc / produs final</th><th class="n">Total bucăți</th><th class="n">Bax</th>' : ''}<th>Lot</th></tr></thead><tbody>
+    ${lot.length ? `<tr class="sec"><td colspan="${cols}">Articole cu lot</td></tr>` + lot.map(row).join('') : ''}
+    ${rest.length ? `<tr class="sec"><td colspan="${cols}">Materiale fără lot</td></tr>` + rest.map(row).join('') : ''}
     </tbody></table></div>
     <div id="f-errs">${F.errs.length ? '<p class="err" style="margin:14px 0 0">' + F.errs.map(esc).join('<br>') + '</p>' : ''}</div>
     <div class="row" style="margin-top:16px"><button class="btn" data-act="f-save">${F.id ? 'Salvează corectarea' : 'Salvează și deschide procesul verbal'}</button>
@@ -690,6 +710,7 @@ function formValidate() {
   F.lines.forEach(l => {
     if (!l.lotRequired) return;
     (F.lots[l.id] || []).forEach((x, i) => { if (!up(x.lot)) { missing++; bad.push(`[data-in="lot"][data-line="${l.id}"][data-i="${i}"]`); } });
+    if (Q > 0 && lineSplit(l)) { const R = resolveLots(l, r3(num(l.qty) * Q)); if (R.err) { errs.push((l.sku || l.name) + ': ' + R.err); bad.push(`[data-in="lotqty"][data-line="${l.id}"]`); } }
     const seen = new Set(); (F.lots[l.id] || []).forEach(x => { const k = up(x.lot); if (k && seen.has(k)) errs.push((l.sku || l.name) + ': lotul ' + k + ' apare de două ori.'); seen.add(k); });
   });
   if (missing) errs.unshift('Lipsește lotul la ' + missing + (missing === 1 ? ' articol.' : ' poziții.'));
@@ -697,7 +718,7 @@ function formValidate() {
 }
 function buildPv() {
   const F = S.form, Q = parseInt(F.qty, 10);
-  const lines = F.lines.map(l => ({id:l.id, sku:l.sku || '', name:l.name || '', type:l.type, perUnit:num(l.qty), pcsPerBax:num(l.pcsPerBax), lotRequired:!!l.lotRequired, lots:l.lotRequired ? lineLots(l) : []}));
+  const lines = F.lines.map(l => ({id:l.id, sku:l.sku || '', name:l.name || '', type:l.type, perUnit:num(l.qty), pcsPerBax:num(l.pcsPerBax), lotRequired:!!l.lotRequired, lots:l.lotRequired ? lineLots(l, Q) : []}));
   const lotKeys = Array.from(new Set([up(F.lotFinal)].concat(lines.flatMap(l => l.lots.map(x => x.lot))).filter(Boolean)));
   return {date:F.date, recipeSku:F.recipeSku, recipeVer:F.recipeVer || 1, productName:F.name, ean:F.ean || '', qty:Q, lotFinal:up(F.lotFinal), expFinal:F.expFinal || '',
     receptie:F.receptie.trim(), serviciu:'', location:S.settings.location, company:S.settings.company, lines, lotKeys};
@@ -855,25 +876,33 @@ const bbdUs = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return 
 const lotCmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 /* grupeaza PV-urile pe produs final + lot + BBD si aduna cantitatile; componentele se aduna pe articol + lot, in baxuri */
 function consGroups(pvs, withCancelled) {
-  const G = new Map(); let used = 0;
+  const G = new Map(), noBax = new Set(), noSplit = new Set(), noQty = new Set(); let used = 0;
   pvs.filter(p => withCancelled || p.status !== 'anulat').sort((a, b) => lotCmp(a.date || '', b.date || '') || num(a.no) - num(b.no)).forEach(p => {
     used++;
     const lot = up(p.lotFinal), k = [p.recipeSku, lot, p.expFinal || ''].join('|');
     let g = G.get(k); if (!g) G.set(k, g = {sku:String(p.recipeSku || ''), name:p.productName || '', lot, exp:p.expFinal || '', year:String(p.date || '').slice(0, 4), qty:0, nos:[], comps:new Map(), ord:new Map()});
     g.qty += num(p.qty); g.nos.push(p.no);
-    (p.lines || []).forEach(l => (l.lots || []).forEach(x => {
-      const cl = up(x.lot); if (!cl) return;
-      const sku = String(l.sku || ''), ck = sku + '|' + cl;
+    (p.lines || []).forEach(l => {
+      const lots = (l.lots || []).filter(x => up(x.lot)); if (!lots.length) return;
+      const sku = String(l.sku || ''), n = S.nomen.map.get(sku), ppb = num(l.pcsPerBax) || (n ? num(n[2]) : 0), per = num(l.perUnit);
       if (!g.ord.has(sku)) g.ord.set(sku, g.ord.size);
-      if (!g.comps.has(ck)) g.comps.set(ck, {sku, lot:cl});
-    }));
+      lots.forEach(x => {
+        const ck = sku + '|' + up(x.lot);
+        let c = g.comps.get(ck); if (!c) g.comps.set(ck, c = {sku, lot:up(x.lot), pcs:0, cases:0, q:true, b:true});
+        // bucatile de pe lot: cele salvate in PV; la PV-urile cu un singur lot si fara bucati salvate = buc/produs final x cantitatea PV-ului
+        const has = x.qty != null && x.qty !== '', q = has ? num(x.qty) : lots.length === 1 && per > 0 ? r3(per * num(p.qty)) : null;
+        if (q == null) { c.q = false; if (per > 0) noSplit.add(p.no); else noQty.add(sku || l.name || ''); return; }
+        c.pcs += q; if (ppb) c.cases += q / ppb; else { c.b = false; noBax.add(sku || l.name || ''); }
+      });
+    });
   });
   const groups = Array.from(G.values()).sort((a, b) => lotCmp(a.sku, b.sku) || lotCmp(a.lot, b.lot) || lotCmp(a.exp, b.exp));
   groups.forEach(g => {
     g.qty = r3(g.qty); g.info = g.lot.slice(-4); g.week = g.info.slice(0, 2); g.bbd = bbdUs(g.exp); g.ref = PLANT + g.sku + g.bbd;
     g.list = Array.from(g.comps.values()).sort((a, b) => g.ord.get(a.sku) - g.ord.get(b.sku) || lotCmp(a.lot, b.lot));
+    g.list.forEach(c => { c.pcs = r3(c.pcs); c.cases = r3(c.cases); c.ok = c.q && c.b; });       // ok = se poate scrie numarul de baxuri
   });
-  return {groups, used};
+  return {groups, used, noBax:Array.from(noBax), noSplit:Array.from(noSplit).sort((a, b) => a - b), noQty:Array.from(noQty)};
 }
 const PP_W = [6.2, 4.4, 6.2, 15.2, 7.6, 8, 10, 8.4, 7.6, 8, 10.4, 8];      // latimi coloane, %
 const PP_FIRST = 16, PP_NEXT = 19, PP_SIGN = 4;                           // randuri pe pagina; semnaturile ocupa cat 4 randuri
@@ -881,7 +910,7 @@ function pvSheets(pv) {
   const wm = pv.status === 'anulat' ? '<div class="wm">ANULAT</div>' : '';
   const g = consGroups([pv], true).groups[0];
   const fin = `<td>${esc(g.info)}</td><td>${esc(g.year)}</td><td>${esc(g.week)}</td><td>${esc(g.ref)}</td><td>${PLANT}</td><td class="b">${esc(g.sku)}</td><td class="b">${esc(g.lot)}</td><td>${esc(g.bbd)}</td><td class="b">${fmtN(g.qty)}</td>`;
-  const rows = (g.list.length ? g.list : [null]).map((c, i) => `<tr>${fin}${c ? `<td>${esc(c.sku)}</td><td class="b">${esc(c.lot)}</td><td></td>` : '<td></td><td></td><td></td>'}</tr>`);
+  const rows = (g.list.length ? g.list : [null]).map((c, i) => `<tr>${fin}${c ? `<td>${esc(c.sku)}</td><td class="b">${esc(c.lot)}</td><td>${c.ok ? fmtN(c.cases) : c.q ? fmtN(c.pcs) + ' buc' : ''}</td>` : '<td></td><td></td><td></td>'}</tr>`);
   const pages = []; let rest = rows.slice();
   for (;;) { const cap = pages.length ? PP_NEXT : PP_FIRST;
     if (rest.length <= cap - PP_SIGN) { pages.push(rest); break; }
@@ -1039,7 +1068,7 @@ function consSheet(groups) {
       const n = r + 1;                                      // datele produsului final se repeta pe fiecare rand; formulele din model: A=RIGHT(G,4), C=LEFT(A,2), D=E&F&H
       put(0, r, {t:'s', v:g.info, f:`RIGHT(G${n},4)`}); put(1, r, {t:'s', v:g.year}); put(2, r, {t:'s', v:g.week, f:`LEFT(A${n},2)`, z:'#,##0'});
       put(3, r, {t:'s', v:g.ref, f:`E${n}&F${n}&H${n}`}); put(4, r, {t:'s', v:PLANT}); put(5, r, {t:'s', v:g.sku}); put(6, r, {t:'s', v:g.lot}); put(7, r, {t:'s', v:g.bbd}); put(8, r, {t:'n', v:g.qty});
-      if (c) { put(9, r, /^[1-9]\d*$/.test(c.sku) ? {t:'n', v:+c.sku} : {t:'s', v:c.sku}); put(10, r, {t:'s', v:c.lot}); }   // coloana L (Component - Qty in cases) ramane goala
+      if (c) { put(9, r, /^[1-9]\d*$/.test(c.sku) ? {t:'n', v:+c.sku} : {t:'s', v:c.sku}); put(10, r, {t:'s', v:c.lot}); if (c.ok) put(11, r, {t:'n', v:c.cases}); }   // coloana L = baxuri; ramane goala unde nu se pot calcula
       r++;
     });
   });
@@ -1071,7 +1100,10 @@ async function exportCons(btn) {
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, consSheet(R.groups), 'Table1');
     const fname = consFileName(a, b);
     XLSX.writeFile(wb, fname);
-    say({text:`Exportat ${dRo(a)} – ${dRo(b)}: ${R.used} PV ${R.used === 1 ? 'activ' : 'active'}, ${R.groups.length} ${R.groups.length === 1 ? 'produs final / lot' : 'produse finale / loturi'}, ${R.groups.reduce((n, g) => n + g.list.length, 0)} loturi de componente. Fișier: ${fname}`});
+    say({text:`Exportat ${dRo(a)} – ${dRo(b)}: ${R.used} PV ${R.used === 1 ? 'activ' : 'active'}, ${R.groups.length} ${R.groups.length === 1 ? 'produs final / lot' : 'produse finale / loturi'}, ${R.groups.reduce((n, g) => n + g.list.length, 0)} loturi de componente. Fișier: ${fname}`,
+      warn:[R.noSplit.length ? 'Componente cu mai multe loturi, fără bucăți pe fiecare lot, la PV nr. ' + R.noSplit.join(', ') + ': deschide PV-ul, apasă „Corectează” și scrie bucățile pe loturi.' : '',
+        R.noBax.length ? 'Fără buc/bax în rețetă sau în master data: ' + R.noBax.join(', ') + '. Completează buc/bax la aceste articole.' : '',
+        R.noQty.length ? (R.noQty.length === 1 ? 'Un articol' : R.noQty.length + ' articole') + ' fără cantitate în rețeta folosită la PV.' : ''].filter(Boolean).map(x => 'Coloana de baxuri a rămas goală: ' + x).join(' ')});
   } catch (e) { say({bad:true, text:'Exportul nu a reușit: ' + errMsg(e)}); }
   finally { if (btn && btn.isConnected) btn.disabled = false; }
 }
@@ -1108,7 +1140,7 @@ function viewReteta() {
       <label class="f w2">Descriere produs final<input type="text" data-in="r-fname" value="${esc(E.name)}" ${dis}></label>
       <label class="f">Observație (opțional)<input type="text" data-in="r-note" value="${esc(E.note)}" placeholder="ex. Milka 300 g display wave 3" ${dis}></label>
     </div><div id="r-fres"></div><p class="small mut" id="r-tot" style="margin:10px 0 0"></p></div>
-    <div class="card"><h2>Articole în rețetă<small>cantitățile sunt opționale</small></h2>
+    <div class="card"><h2>Articole în rețetă<small>cantitățile sunt opționale, dar fără ele nu se calculează baxurile pe PV</small></h2>
     <div class="tw"><table class="t"><thead><tr><th class="n">#</th><th>SKU</th><th>Descriere</th><th>Tip</th><th>Buc / produs final (opțional)</th><th>Buc / bax (opțional)</th><th>Cere lot</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="mut">Niciun articol încă.</td></tr>'}</tbody></table></div>
     ${ro ? '' : `<div style="margin-top:14px;max-width:560px"><label class="f">Adaugă articol din nomenclator<input type="search" data-in="r-search" placeholder="SKU, EAN sau parte din denumire" autocomplete="off"></label><div id="r-res"></div>
       <p style="margin:8px 0 0"><button class="linkb" data-act="r-addfree">+ linie fără cod (ex. palet, folie)</button></p></div>`}
@@ -1131,7 +1163,7 @@ function verCard() {            // toate versiunile retetei deschise: cea curent
 function edTotals() {
   const E = S.ed, el = $('#r-tot'); if (!el) return;
   const lot = E.lines.filter(l => l.lotRequired).length;
-  el.textContent = `Rețeta are ${E.lines.length} ${E.lines.length === 1 ? 'articol' : 'articole'}: la ${lot} se cere lot pe PV, ${E.lines.length - lot} sunt fără lot. Pe PV se scrie doar cantitatea produsului final.` + edVerHint();
+  el.textContent = `Rețeta are ${E.lines.length} ${E.lines.length === 1 ? 'articol' : 'articole'}: la ${lot} se cere lot pe PV, ${E.lines.length - lot} sunt fără lot. Baxurile pe componente de pe PV se calculează din „Buc / produs final” și „Buc / bax”; fără ele, coloana rămâne goală.` + edVerHint();
 }
 function edVerHint() {           // spune dinainte daca salvarea face o versiune noua
   const E = S.ed, old = E.origSku ? S.recipes.find(r => r.sku === E.origSku) : null; if (!old || !isAdmin()) return '';
@@ -1502,8 +1534,8 @@ const ACT = {
   'pin-close': () => { S.ui.pin = false; render(); },
   'f-save': el => formSave(el),
   'f-reset': () => { const was = S.form && S.form.id; S.form = null; if (was) { S.openPv = was; go('pvview'); } else render(); },
-  'lot-add': el => { S.form.lots[el.dataset.line].push({lot:''}); $('#f-lines').innerHTML = formLines(); const ins = $$(`[data-in="lot"][data-line="${el.dataset.line}"]`); ins[ins.length - 1].focus(); },
-  'lot-del': el => { const a = S.form.lots[el.dataset.line]; a.splice(+el.dataset.i, 1); $('#f-lines').innerHTML = formLines(); },
+  'lot-add': el => { S.form.lots[el.dataset.line].push({lot:'', qty:''}); $('#f-lines').innerHTML = formLines(); const ins = $$(`[data-in="lot"][data-line="${el.dataset.line}"]`); ins[ins.length - 1].focus(); },
+  'lot-del': el => { const a = S.form.lots[el.dataset.line]; a.splice(+el.dataset.i, 1); if (a.length === 1) a[0].qty = ''; $('#f-lines').innerHTML = formLines(); },
   scan: el => scanOpen(el.dataset.line, +el.dataset.i),
   'scan-all': () => { const t = scanTargets(), z = t.find(x => !up(x.x.lot)) || t[0]; if (z) scanOpen(z.l.id, z.i); },
   'scan-close': () => scanClose(),
@@ -1585,12 +1617,18 @@ document.addEventListener('input', ev => {
   const el = ev.target, k = el.dataset && el.dataset.in; if (!k) return;
   const F = S.form, E = S.ed, i = +el.dataset.i;
   el.classList.remove('bad');
-  if (k === 'f-qty') { F.qty = el.value; $('#f-sum').innerHTML = formSum(); }
+  if (k === 'f-qty') { F.qty = el.value; $('#f-sum').innerHTML = formSum(); $('#f-lines').innerHTML = formLines(); }
   else if (k === 'f-date') F.date = el.value;
   else if (k === 'f-lotfinal') F.lotFinal = el.value;
   else if (k === 'f-expfinal') F.expFinal = el.value;
   else if (k === 'f-receptie') F.receptie = el.value;
   else if (k === 'lot') F.lots[el.dataset.line][i].lot = el.value;
+  else if (k === 'lotqty') {
+    F.lots[el.dataset.line][i].qty = el.value;
+    const l = F.lines.find(x => x.id === el.dataset.line), Q = fQty(), R = Q ? resolveLots(l, r3(num(l.qty) * Q)) : {err:''}, sp = $(`[data-rest="${el.dataset.line}"]`);
+    if (sp) { sp.className = 'small ' + (R.err && !R.soft ? 'err' : 'mut'); sp.textContent = R.err || (R.auto ? 'lotul fără cantitate primește restul: ' + fmtN(R.auto) + ' buc' : Q ? 'loturile acoperă totalul' : 'scrie bucățile din fiecare lot'); }
+    $$(`[data-in="lotqty"][data-line="${el.dataset.line}"]`).forEach((inp, j) => { if (String(F.lots[el.dataset.line][j].qty == null ? '' : F.lots[el.dataset.line][j].qty).trim() === '') inp.placeholder = R.auto ? fmtN(R.auto) : 'buc'; });
+  }
   else if (k === 'ex-from' || k === 'ex-to') { S.ex[k.slice(3)] = el.value; }
   else if (k === 'bk-pin' && S.bk) S.bk.pin = el.value;
   else if (k === 'ist-q') { S.q = el.value; if (S.lotHits) { S.lotHits = null; render(); const q = $('[data-in="ist-q"]'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } else $('#ist-body').innerHTML = istRows(); }
