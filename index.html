@@ -200,7 +200,7 @@ function recipeNext(old, r, by, now) {            // old = reteta salvata acum (
   if (!old) return Object.assign(out, {ver:1, history:[], verAt:now, verBy:by});
   const hist = clean(old.history || []), v = recVer(old), from = old.verAt || old.updatedAt || 0, who = old.verBy || old.updatedBy || '';
   if (recipeSig(old) === recipeSig(r)) return Object.assign(out, {ver:v, history:hist, verAt:from, verBy:who});
-  hist.push({ver:v, name:old.name || '', ean:old.ean || '', note:old.note || '', lines:clean(old.lines || []), from, by:who, to:now, replacedBy:by});
+  hist.push({ver:v, sku:old.sku || '', name:old.name || '', ean:old.ean || '', note:old.note || '', lines:clean(old.lines || []), from, by:who, to:now, replacedBy:by});
   return Object.assign(out, {ver:v + 1, history:hist, verAt:now, verBy:by});
 }
 let toastT;
@@ -611,6 +611,24 @@ function formFromPv(pv) {
   pv.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = (l.lots || []).length ? l.lots.map(x => ({lot:x.lot})) : [{lot:''}]; });
   return F;
 }
+// PV nou pe alta versiune a retetei decat ultima: componentele vin din versiunea aleasa; loturile deja scrise raman la articolele comune
+function formSetVersion(v) {
+  const F = S.form, r = S.recipes.find(x => x.sku === F.recipeSku); if (!r) return;
+  const h = (r.history || []).find(x => x.ver === v), src = h && v !== recVer(r) ? h : r, prev = {};
+  F.lines.forEach(l => { if (F.lots[l.id]) prev[l.sku || l.name] = F.lots[l.id]; });
+  F.recipeVer = src === r ? recVer(r) : h.ver; F.name = src.name || r.name; F.ean = src.ean || r.ean || '';
+  F.lines = clean(src.lines || []); F.lots = {};
+  F.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = prev[l.sku || l.name] || [{lot:''}]; });
+}
+const dMs = ms => ms ? dtRo(ms).slice(0, 10) : '–';
+function formVer() {            // lista de versiuni apare doar la PV nou si doar daca reteta are versiuni vechi
+  const F = S.form, r = S.recipes.find(x => x.sku === F.recipeSku); if (F.id || !r || !(r.history || []).length) return '';
+  const cur = recVer(r), info = l => `${(l || []).length} articole, lot la ${(l || []).filter(x => x.lotRequired).length}`;
+  const opts = [`<option value="${cur}" ${F.recipeVer === cur ? 'selected' : ''}>V${cur} — ultima versiune, din ${dMs(r.verAt || r.updatedAt)} · ${info(r.lines)}</option>`]
+    .concat(r.history.slice().sort((a, b) => b.ver - a.ver).map(h => `<option value="${h.ver}" ${F.recipeVer === h.ver ? 'selected' : ''}>V${h.ver} — veche, ${h.from ? dMs(h.from) + ' → ' + dMs(h.to) : 'până la ' + dMs(h.to)} · ${info(h.lines)}</option>`));
+  return `<label class="f" style="max-width:560px;margin-top:12px">Versiune rețetă<select data-in="f-ver">${opts.join('')}</select></label>
+    ${F.recipeVer !== cur ? `<p class="small" style="margin:6px 0 0;color:var(--warn);font-weight:600">PV-ul se face pe versiunea veche V${F.recipeVer}, nu pe ultima (V${cur}). Verifică articolele de mai jos.</p>` : ''}`;
+}
 const fQty = () => { const q = parseInt(S.form.qty, 10); return q > 0 ? q : 0; };
 function lineLots(l) {
   return (S.form.lots[l.id] || []).map(x => ({lot:up(x.lot)})).filter(x => x.lot);
@@ -629,6 +647,7 @@ function viewForm() {
       <label class="f">Data expirării produs final<input type="date" data-in="f-expfinal" value="${esc(F.expFinal)}"></label>
       <label class="f w2">Recepție efectuată de (nume și prenume)<input type="text" data-in="f-receptie" value="${esc(F.receptie)}"></label>
     </div>
+    <div id="f-ver">${formVer()}</div>
     <div id="f-sum">${formSum()}</div></div>
     ${rec.length ? '' : `<div class="card"><p class="mut" style="margin:0">Nu există nicio rețetă. ${isAdmin() ? 'Adaugă una din tabul Rețete.' : 'Cere administratorului să adauge rețeta.'}</p></div>`}
     <div id="f-lines">${formLines()}</div>`;
@@ -636,7 +655,7 @@ function viewForm() {
 function formSum() {
   const F = S.form, Q = fQty(); if (!F.recipeSku) return '';
   return `<div class="sum"><div><span>Pe procesul verbal</span><b>${esc(F.recipeSku)}</b></div>
-    <div><span>Versiune rețetă</span><b>V${F.recipeVer || 1}</b></div>
+    <div><span>Versiune rețetă</span><b>V${F.recipeVer || 1}${(r => r && (F.recipeVer || 1) < recVer(r) ? ' <span class="small" style="color:var(--warn)">veche</span>' : '')(S.recipes.find(x => x.sku === F.recipeSku))}</b></div>
     <div><span>Cantitate produs final</span><b>${Q ? Q : '–'}</b></div></div>`;
 }
 function formLines() {
@@ -1105,7 +1124,7 @@ function verCard() {            // toate versiunile retetei deschise: cea curent
     return `<tr><td><span class="pill ${cur ? '' : 'amb'}">V${v}</span>${cur ? ' <span class="okc small">curentă</span>' : ''}</td><td>${from ? dtRo(from) : '–'}${cur ? ' → azi' : ' → ' + (to ? dtRo(to) : '–')}</td><td>${esc(by || '')}</td>
       <td><details><summary>${(lines || []).length} articole · lot la ${lot}</summary>${verLines(lines)}</details></td></tr>`; };
   return `<div class="card"><h2>Versiunile rețetei<small>curentă: V${E.ver}</small></h2>
-    <p class="small mut" style="margin:0 0 10px">O versiune nouă se face automat când se schimbă componentele sau cantitățile, din această pagină sau din importul Excel. Versiunile vechi se păstrează aici, iar PV-urile deja făcute rămân pe versiunea cu care au fost întocmite. PV-urile noi folosesc mereu ultima versiune.</p>
+    <p class="small mut" style="margin:0 0 10px">O versiune nouă se face automat când se schimbă componentele sau cantitățile, din această pagină sau din importul Excel. Versiunile vechi se păstrează aici, iar PV-urile deja făcute rămân pe versiunea cu care au fost întocmite. PV-urile noi pornesc pe ultima versiune; la nevoie, în formularul de PV se poate alege una mai veche.</p>
     <div class="tw"><table class="t"><thead><tr><th>Versiune</th><th>Valabilă</th><th>Salvată de</th><th>Componente</th></tr></thead><tbody>
     ${row(E.ver, true, E.verAt, 0, E.verBy, saved.lines)}${hist.map(h => row(h.ver, false, h.from, h.to, h.by, h.lines)).join('')}</tbody></table></div></div>`;
 }
@@ -1588,7 +1607,8 @@ document.addEventListener('input', ev => {
 });
 document.addEventListener('change', ev => {
   const el = ev.target, k = el.dataset && el.dataset.in; if (!k) return;
-  if (k === 'f-recipe') { formSetRecipe(el.value); S.form.errs = []; $('#f-sum').innerHTML = formSum(); $('#f-lines').innerHTML = formLines(); const q = $('[data-in="f-qty"]'); if (q && !q.value) q.focus(); }
+  if (k === 'f-ver') { formSetVersion(+el.value); S.form.errs = []; $('#f-ver').innerHTML = formVer(); $('#f-sum').innerHTML = formSum(); $('#f-lines').innerHTML = formLines(); }
+  else if (k === 'f-recipe') { formSetRecipe(el.value); S.form.errs = []; $('#f-ver').innerHTML = formVer(); $('#f-sum').innerHTML = formSum(); $('#f-lines').innerHTML = formLines(); const q = $('[data-in="f-qty"]'); if (q && !q.value) q.focus(); }
   else if (k === 'lot') lotNorm(el);
   else if (k === 'r-type') { const l = S.ed.lines[+el.dataset.i]; l.type = el.value; l.lotRequired = el.value === 'produs'; render(); }
   else if (k === 'r-lot') { S.ed.lines[+el.dataset.i].lotRequired = el.checked; edTotals(); }
