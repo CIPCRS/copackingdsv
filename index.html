@@ -186,6 +186,23 @@ function recipePcs(r) {
   if (num(r.pcsOverride) > 0) return num(r.pcsOverride);
   return r3((r.lines || []).filter(l => l.type === 'produs').reduce((a, l) => a + num(l.qty), 0));
 }
+/* ---- versiuni de reteta ----
+   O versiune noua apare cand se schimba componentele: articole, cantitati, tip sau „cere lot”.
+   Descrierile, buc/bax, observatia si ordinea liniilor nu schimba versiunea. Versiunile vechi raman in r.history. */
+const recVer = r => (r && r.ver > 0 ? r.ver : 1);
+function recipeSig(r) {
+  const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  return JSON.stringify(((r && r.lines) || []).map(l => [String(l.sku || ''), l.sku ? '' : String(l.name || '').trim().toUpperCase(), l.type === 'produs' ? 'p' : 'a', r3(num(l.qty)), l.lotRequired ? 1 : 0])
+    .sort((a, b) => cmp(a[0], b[0]) || cmp(a[1], b[1]) || cmp(a[2], b[2]) || a[3] - b[3] || a[4] - b[4]));
+}
+function recipeNext(old, r, by, now) {            // old = reteta salvata acum (sau null), r = continutul nou
+  const out = Object.assign({}, r);
+  if (!old) return Object.assign(out, {ver:1, history:[], verAt:now, verBy:by});
+  const hist = clean(old.history || []), v = recVer(old), from = old.verAt || old.updatedAt || 0, who = old.verBy || old.updatedBy || '';
+  if (recipeSig(old) === recipeSig(r)) return Object.assign(out, {ver:v, history:hist, verAt:from, verBy:who});
+  hist.push({ver:v, name:old.name || '', ean:old.ean || '', note:old.note || '', lines:clean(old.lines || []), from, by:who, to:now, replacedBy:by});
+  return Object.assign(out, {ver:v + 1, history:hist, verAt:now, verBy:by});
+}
 let toastT;
 function toast(msg, bad) { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => t.className = '', bad ? 5200 : 2600); }
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Nu s-a putut încărca ' + src)); document.head.appendChild(s); }); }
@@ -580,16 +597,16 @@ function pinModal() {
 }
 
 /* ============================ PV nou ============================ */
-function newForm() { return {id:null, no:null, recipeSku:'', name:'', ean:'', pcsPerUnit:0, lines:[], lots:{}, qty:'', date:today(), lotFinal:'', expFinal:'', receptie:S.user.fullName || S.user.name, errs:[]}; }
+function newForm() { return {id:null, no:null, recipeSku:'', name:'', ean:'', pcsPerUnit:0, recipeVer:1, lines:[], lots:{}, qty:'', date:today(), lotFinal:'', expFinal:'', receptie:S.user.fullName || S.user.name, errs:[]}; }
 function formSetRecipe(sku) {
   const F = S.form, r = S.recipes.find(x => x.sku === sku);
-  F.recipeSku = r ? sku : ''; F.name = r ? r.name : ''; F.ean = r ? r.ean || '' : '';
+  F.recipeSku = r ? sku : ''; F.name = r ? r.name : ''; F.ean = r ? r.ean || '' : ''; F.recipeVer = recVer(r);
   F.lines = r ? clean(r.lines) : []; F.lots = {};
   F.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = [{lot:''}]; });
 }
 function formFromPv(pv) {
   const F = newForm();
-  Object.assign(F, {id:pv.id, no:pv.no, recipeSku:pv.recipeSku, name:pv.productName, ean:pv.ean || '', qty:String(pv.qty), date:pv.date, lotFinal:pv.lotFinal || '', expFinal:pv.expFinal || '', receptie:pv.receptie || ''});
+  Object.assign(F, {id:pv.id, no:pv.no, recipeSku:pv.recipeSku, recipeVer:pv.recipeVer || 1, name:pv.productName, ean:pv.ean || '', qty:String(pv.qty), date:pv.date, lotFinal:pv.lotFinal || '', expFinal:pv.expFinal || '', receptie:pv.receptie || ''});
   F.lines = pv.lines.map(l => ({id:l.id, sku:l.sku, name:l.name, type:l.type, qty:l.perUnit, pcsPerBax:l.pcsPerBax, lotRequired:l.lotRequired}));
   pv.lines.forEach(l => { if (l.lotRequired) F.lots[l.id] = (l.lots || []).length ? l.lots.map(x => ({lot:x.lot})) : [{lot:''}]; });
   return F;
@@ -619,6 +636,7 @@ function viewForm() {
 function formSum() {
   const F = S.form, Q = fQty(); if (!F.recipeSku) return '';
   return `<div class="sum"><div><span>Pe procesul verbal</span><b>${esc(F.recipeSku)}</b></div>
+    <div><span>Versiune rețetă</span><b>V${F.recipeVer || 1}</b></div>
     <div><span>Cantitate produs final</span><b>${Q ? Q : '–'}</b></div></div>`;
 }
 function formLines() {
@@ -662,7 +680,7 @@ function buildPv() {
   const F = S.form, Q = parseInt(F.qty, 10);
   const lines = F.lines.map(l => ({id:l.id, sku:l.sku || '', name:l.name || '', type:l.type, perUnit:num(l.qty), pcsPerBax:num(l.pcsPerBax), lotRequired:!!l.lotRequired, lots:l.lotRequired ? lineLots(l) : []}));
   const lotKeys = Array.from(new Set([up(F.lotFinal)].concat(lines.flatMap(l => l.lots.map(x => x.lot))).filter(Boolean)));
-  return {date:F.date, recipeSku:F.recipeSku, productName:F.name, ean:F.ean || '', qty:Q, lotFinal:up(F.lotFinal), expFinal:F.expFinal || '',
+  return {date:F.date, recipeSku:F.recipeSku, recipeVer:F.recipeVer || 1, productName:F.name, ean:F.ean || '', qty:Q, lotFinal:up(F.lotFinal), expFinal:F.expFinal || '',
     receptie:F.receptie.trim(), serviciu:'', location:S.settings.location, company:S.settings.company, lines, lotKeys};
 }
 async function formSave(btn) {
@@ -973,8 +991,8 @@ function pvMatches(p, q) {
 function istRows() {
   const base = S.lotHits || S.pvs, list = base.filter(p => S.lotHits ? true : pvMatches(p, S.q.trim()));
   if (!list.length) return `<p class="mut" style="margin:14px 0 0">${base.length ? 'Niciun proces verbal nu corespunde căutării.' : 'Nu există încă procese verbale.'}</p>`;
-  return `<div class="tw"><table class="t"><thead><tr><th class="n">Nr.</th><th>Data</th><th>Produs final</th><th class="n">Cantitate</th><th>Lot produs final</th><th>Întocmit de</th><th></th></tr></thead><tbody>
-    ${list.map(p => `<tr class="click" data-act="pv-open" data-id="${esc(p.id)}"><td class="n"><b>${esc(p.no)}</b></td><td>${dRo(p.date)}</td><td><span class="sku">${esc(p.recipeSku)}</span> ${esc(p.productName)}</td><td class="n">${fmtN(p.qty)}</td><td>${esc(p.lotFinal || '–')}</td><td>${esc(p.createdBy || '')}<div class="mut small">${dtRo(p.createdAt)}</div></td><td style="white-space:nowrap">${p.status === 'anulat' ? '<span class="pill off">Anulat</span> ' : ''}<button class="btn sec sm" data-act="pv-dl" data-id="${esc(p.id)}" title="Descarcă procesul verbal ca PDF">PDF</button></td></tr>`).join('')}
+  return `<div class="tw"><table class="t"><thead><tr><th class="n">Nr.</th><th>Data</th><th>Produs final</th><th>Rețetă</th><th class="n">Cantitate</th><th>Lot produs final</th><th>Întocmit de</th><th></th></tr></thead><tbody>
+    ${list.map(p => `<tr class="click" data-act="pv-open" data-id="${esc(p.id)}"><td class="n"><b>${esc(p.no)}</b></td><td>${dRo(p.date)}</td><td><span class="sku">${esc(p.recipeSku)}</span> ${esc(p.productName)}</td><td><span class="pill amb" title="Versiunea de rețetă cu care a fost făcut PV-ul">V${p.recipeVer || 1}</span></td><td class="n">${fmtN(p.qty)}</td><td>${esc(p.lotFinal || '–')}</td><td>${esc(p.createdBy || '')}<div class="mut small">${dtRo(p.createdAt)}</div></td><td style="white-space:nowrap">${p.status === 'anulat' ? '<span class="pill off">Anulat</span> ' : ''}<button class="btn sec sm" data-act="pv-dl" data-id="${esc(p.id)}" title="Descarcă procesul verbal ca PDF">PDF</button></td></tr>`).join('')}
     </tbody></table></div>
     ${!S.lotHits && S.pvMore ? '<p style="margin:12px 0 0"><button class="linkb" data-act="pv-more">Încarcă și procesele verbale mai vechi</button></p>' : ''}`;
 }
@@ -1043,15 +1061,15 @@ async function exportCons(btn) {
 function viewRetete() {
   const rec = S.recipes.slice().sort((a, b) => a.sku.localeCompare(b.sku));
   return `<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Rețete<small>${rec.length}</small></h2><div class="row">${isAdmin() ? '<label class="btn sec" style="cursor:pointer">Importă din Excel<input type="file" accept=".xlsx,.xls,.xlsm" data-in="rec-file" hidden></label>' : ''}<button class="btn sec" data-act="r-export" title="Toate rețetele într-un Excel; același format se folosește la import">Descarcă Excel</button>${isAdmin() ? '<button class="btn" data-act="r-new">+ Rețetă nouă</button>' : ''}</div></div>
-    ${isAdmin() ? '<p class="small mut" style="margin:0 0 6px">Import: fișierul „Recipe template” de la client sau modelul din „Descarcă Excel” (un rând pe articol). Înainte de salvare vezi ce s-a citit.</p>' : ''}
+    ${isAdmin() ? '<p class="small mut" style="margin:0 0 6px">Import: fișierul „Recipe template” de la client sau modelul din „Descarcă Excel” (un rând pe articol). Înainte de salvare vezi ce s-a citit. O rețetă existentă nu se înlocuiește: dacă i s-au schimbat componentele, devine versiune nouă (V2, V3…), iar cea veche se păstrează.</p>' : ''}
     ${S.imp ? impCard() : ''}
-    ${rec.length ? rec.map(r => { const lp = r.lines.filter(l => l.type === 'produs').length; return `<div class="rc"><div><div><span class="sku">${esc(r.sku)}</span> — <b>${esc(r.name)}</b></div>
-      <div class="mut small">${esc(r.note || '')}${r.note ? ' · ' : ''}${lp} produse, ${r.lines.length - lp} ambalaje · lot la ${r.lines.filter(l => l.lotRequired).length} articole${r.updatedBy ? ' · modificat de ' + esc(r.updatedBy) + ' ' + dtRo(r.updatedAt) : ''}</div></div>
-      <div class="row">${isAdmin() ? `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Modifică</button><button class="btn sec sm" data-act="r-dup" data-sku="${esc(r.sku)}">Copiază</button><button class="btn danger sm" data-act="r-del" data-sku="${esc(r.sku)}" data-code="Ștergi rețeta ${esc(r.sku)} — ${esc(r.name)}?">Șterge</button>` : `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Vezi</button>`}</div></div>`; }).join('') : '<p class="mut">Nu există rețete.</p>'}
+    ${rec.length ? rec.map(r => { const lp = r.lines.filter(l => l.type === 'produs').length; return `<div class="rc"><div><div><span class="sku">${esc(r.sku)}</span> — <b>${esc(r.name)}</b> <span class="pill" title="Versiunea curentă a rețetei">V${recVer(r)}</span></div>
+      <div class="mut small">${esc(r.note || '')}${r.note ? ' · ' : ''}${(r.history || []).length ? (r.history.length === 1 ? 'o versiune anterioară păstrată' : r.history.length + ' versiuni anterioare păstrate') + ' · ' : ''}${lp} produse, ${r.lines.length - lp} ambalaje · lot la ${r.lines.filter(l => l.lotRequired).length} articole${r.updatedBy ? ' · modificat de ' + esc(r.updatedBy) + ' ' + dtRo(r.updatedAt) : ''}</div></div>
+      <div class="row">${isAdmin() ? `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Modifică</button><button class="btn sec sm" data-act="r-dup" data-sku="${esc(r.sku)}">Copiază</button><button class="btn danger sm" data-act="r-del" data-sku="${esc(r.sku)}" data-code="Ștergi rețeta ${esc(r.sku)} — ${esc(r.name)}${(r.history || []).length ? ', cu toate versiunile ei' : ''}? PV-urile făcute rămân neschimbate.">Șterge</button>` : `<button class="btn sec sm" data-act="r-edit" data-sku="${esc(r.sku)}">Vezi</button>`}</div></div>`; }).join('') : '<p class="mut">Nu există rețete.</p>'}
     </div>`;
 }
 function edOpen(r, copy) {
-  S.ed = r ? {origSku:copy ? '' : r.sku, sku:copy ? '' : r.sku, name:copy ? '' : r.name, ean:copy ? '' : r.ean || '', note:r.note || '', pcsOverride:r.pcsOverride || '', lines:clean(r.lines).map(l => Object.assign(l, {id:copy ? uid('l') : l.id}))}
+  S.ed = r ? {ver:copy ? 1 : recVer(r), history:copy ? [] : clean(r.history || []), verAt:copy ? 0 : r.verAt || r.updatedAt || 0, verBy:copy ? '' : r.verBy || r.updatedBy || '', origSku:copy ? '' : r.sku, sku:copy ? '' : r.sku, name:copy ? '' : r.name, ean:copy ? '' : r.ean || '', note:r.note || '', pcsOverride:r.pcsOverride || '', lines:clean(r.lines).map(l => Object.assign(l, {id:copy ? uid('l') : l.id}))}
     : {origSku:'', sku:'', name:'', ean:'', note:'', pcsOverride:'', lines:[]};
   go('reteta');
 }
@@ -1076,12 +1094,29 @@ function viewReteta() {
     ${ro ? '' : `<div style="margin-top:14px;max-width:560px"><label class="f">Adaugă articol din nomenclator<input type="search" data-in="r-search" placeholder="SKU, EAN sau parte din denumire" autocomplete="off"></label><div id="r-res"></div>
       <p style="margin:8px 0 0"><button class="linkb" data-act="r-addfree">+ linie fără cod (ex. palet, folie)</button></p></div>`}
     <div id="r-errs"></div>
-    <div class="row" style="margin-top:16px">${ro ? '' : '<button class="btn" data-act="r-save">Salvează rețeta</button>'}<button class="btn sec" data-act="go" data-v="retete">${ro ? 'Înapoi' : 'Renunță'}</button></div></div>`;
+    <div class="row" style="margin-top:16px">${ro ? '' : '<button class="btn" data-act="r-save">Salvează rețeta</button>'}<button class="btn sec" data-act="go" data-v="retete">${ro ? 'Înapoi' : 'Renunță'}</button></div></div>${E.origSku ? verCard() : ''}`;
+}
+function verLines(lines) {
+  return `<table class="t" style="font-size:13px;margin-top:6px"><tbody>${(lines || []).map(l => `<tr><td class="sku">${esc(l.sku) || '<span class="mut">fără cod</span>'}</td><td>${esc(l.name)}</td><td class="n">${num(l.qty) ? fmtN(l.qty) : ''}</td><td>${l.type === 'produs' ? 'Produs' : 'Ambalaj'}${l.lotRequired ? ' · lot' : ''}</td></tr>`).join('')}</tbody></table>`;
+}
+function verCard() {            // toate versiunile retetei deschise: cea curenta + cele vechi, doar de consultat
+  const E = S.ed, saved = S.recipes.find(r => r.sku === E.origSku) || {lines:[]}, hist = (E.history || []).slice().sort((a, b) => b.ver - a.ver);
+  const row = (v, cur, from, to, by, lines) => { const lot = (lines || []).filter(l => l.lotRequired).length;
+    return `<tr><td><span class="pill ${cur ? '' : 'amb'}">V${v}</span>${cur ? ' <span class="okc small">curentă</span>' : ''}</td><td>${from ? dtRo(from) : '–'}${cur ? ' → azi' : ' → ' + (to ? dtRo(to) : '–')}</td><td>${esc(by || '')}</td>
+      <td><details><summary>${(lines || []).length} articole · lot la ${lot}</summary>${verLines(lines)}</details></td></tr>`; };
+  return `<div class="card"><h2>Versiunile rețetei<small>curentă: V${E.ver}</small></h2>
+    <p class="small mut" style="margin:0 0 10px">O versiune nouă se face automat când se schimbă componentele sau cantitățile, din această pagină sau din importul Excel. Versiunile vechi se păstrează aici, iar PV-urile deja făcute rămân pe versiunea cu care au fost întocmite. PV-urile noi folosesc mereu ultima versiune.</p>
+    <div class="tw"><table class="t"><thead><tr><th>Versiune</th><th>Valabilă</th><th>Salvată de</th><th>Componente</th></tr></thead><tbody>
+    ${row(E.ver, true, E.verAt, 0, E.verBy, saved.lines)}${hist.map(h => row(h.ver, false, h.from, h.to, h.by, h.lines)).join('')}</tbody></table></div></div>`;
 }
 function edTotals() {
   const E = S.ed, el = $('#r-tot'); if (!el) return;
   const lot = E.lines.filter(l => l.lotRequired).length;
-  el.textContent = `Rețeta are ${E.lines.length} ${E.lines.length === 1 ? 'articol' : 'articole'}: la ${lot} se cere lot pe PV, ${E.lines.length - lot} sunt fără lot. Pe PV se scrie doar cantitatea produsului final.`;
+  el.textContent = `Rețeta are ${E.lines.length} ${E.lines.length === 1 ? 'articol' : 'articole'}: la ${lot} se cere lot pe PV, ${E.lines.length - lot} sunt fără lot. Pe PV se scrie doar cantitatea produsului final.` + edVerHint();
+}
+function edVerHint() {           // spune dinainte daca salvarea face o versiune noua
+  const E = S.ed, old = E.origSku ? S.recipes.find(r => r.sku === E.origSku) : null; if (!old || !isAdmin()) return '';
+  return recipeSig(old) === recipeSig(E) ? ` Versiunea curentă: V${recVer(old)}.` : ` Ai schimbat componentele: la salvare rețeta devine V${recVer(old) + 1}, iar V${recVer(old)} se păstrează.`;
 }
 function edAdd(sku) {
   const E = S.ed, r = S.nomen.map.get(sku); if (!r) return;
@@ -1101,9 +1136,11 @@ async function edSave(btn) {
   if (errs.length) { $('#r-errs').innerHTML = '<p class="err" style="margin:14px 0 0">' + errs.map(esc).join('<br>') + '</p>'; return; }
   btn.disabled = true;
   try {
-    await Store.saveRecipe({sku:E.sku, name:E.name, ean:E.ean || '', note:E.note.trim(), pcsOverride:num(E.pcsOverride) > 0 ? num(E.pcsOverride) : '',
-      lines:E.lines.map(l => ({id:l.id, sku:l.sku || '', name:String(l.name).trim(), type:l.type, qty:num(l.qty), pcsPerBax:num(l.pcsPerBax), lotRequired:!!l.lotRequired}))}, E.origSku);
-    toast('Rețeta ' + E.sku + ' a fost salvată.'); S.ed = null; go('retete');
+    const old = E.origSku ? S.recipes.find(r => r.sku === E.origSku) : null;
+    const doc = recipeNext(old, {sku:E.sku, name:E.name, ean:E.ean || '', note:E.note.trim(), pcsOverride:num(E.pcsOverride) > 0 ? num(E.pcsOverride) : '',
+      lines:E.lines.map(l => ({id:l.id, sku:l.sku || '', name:String(l.name).trim(), type:l.type, qty:num(l.qty), pcsPerBax:num(l.pcsPerBax), lotRequired:!!l.lotRequired}))}, S.user.name, Date.now());
+    await Store.saveRecipe(doc, E.origSku);
+    toast('Rețeta ' + E.sku + (old && doc.ver > recVer(old) ? ' a fost salvată ca versiunea V' + doc.ver + '; V' + recVer(old) + ' se păstrează.' : ' a fost salvată (V' + doc.ver + ').')); S.ed = null; go('retete');
   } catch (e) { btn.disabled = false; toast('Nu s-a salvat: ' + errMsg(e), true); }
 }
 
@@ -1354,28 +1391,30 @@ function impCard() {
   return `<div class="card" style="border-color:var(--navy2);background:#f7f9fe"><h2>Import din Excel<small>${esc(I.file)}</small></h2>
     ${I.errs.length ? '<p class="err small" style="margin:0 0 10px">' + I.errs.map(esc).join('<br>') + '</p>' : ''}
     ${I.list.length ? `<div class="tw"><table class="t"><thead><tr><th>Produs final</th><th>Articole citite</th><th class="n">Cu lot</th><th>Stare</th><th></th></tr></thead><tbody>${I.list.map((r, i) => {
-      const lp = r.lines.filter(l => l.type === 'produs').length, ex = S.recipes.some(x => x.sku === r.sku);
+      const lp = r.lines.filter(l => l.type === 'produs').length, ex = S.recipes.find(x => x.sku === r.sku), same = ex && recipeSig(ex) === recipeSig(r);
       return `<tr><td><span class="sku">${esc(r.sku)}</span> ${esc(r.name)}${r.warn.length ? '<div class="small" style="color:var(--warn)">' + r.warn.map(esc).join('<br>') + '</div>' : ''}</td>
         <td><details><summary>${lp} produse, ${r.lines.length - lp} ambalaje</summary><table class="t" style="font-size:13px;margin-top:6px"><tbody>${r.lines.map(l => `<tr><td class="sku">${esc(l.sku) || '<span class="mut">fără cod</span>'}</td><td>${esc(l.name)}</td><td class="n">${num(l.qty) ? fmtN(l.qty) : ''}</td><td>${l.type === 'produs' ? 'Produs' : 'Ambalaj'}${l.lotRequired ? ' · lot' : ''}</td></tr>`).join('')}</tbody></table></details></td>
-        <td class="n">${r.lines.filter(l => l.lotRequired).length}</td><td>${r.bad ? '<span class="pill off">Nu se importă: ' + esc(r.bad) + '</span>' : ex ? '<span class="pill" style="background:#fff1d6;color:var(--warn)">Înlocuiește rețeta existentă</span>' : '<span class="pill">Rețetă nouă</span>'}</td>
+        <td class="n">${r.lines.filter(l => l.lotRequired).length}</td><td>${r.bad ? '<span class="pill off">Nu se importă: ' + esc(r.bad) + '</span>' : ex ? (same ? `<span class="pill amb">Neschimbată · rămâne V${recVer(ex)}</span>` : `<span class="pill" style="background:#fff1d6;color:var(--warn)">Versiune nouă V${recVer(ex) + 1} · V${recVer(ex)} se păstrează</span>`) : '<span class="pill">Rețetă nouă · V1</span>'}</td>
         <td><button class="linkb" style="color:var(--bad)" data-act="imp-rm" data-i="${i}">Scoate</button></td></tr>`; }).join('')}</tbody></table></div>` : ''}
     <div class="row" style="margin-top:14px">${ok.length ? `<button class="btn" data-act="imp-go">Importă ${ok.length} ${ok.length === 1 ? 'rețetă' : 'rețete'}</button>` : ''}<button class="btn sec" data-act="imp-cancel">Renunță</button></div></div>`;
 }
 async function impGo(btn) {
   const ok = S.imp.list.filter(r => !r.bad); btn.disabled = true;
   try {
+    const now = Date.now(); let nNew = 0, nVer = 0;
     await Store.saveRecipes(ok.map(r => { const old = S.recipes.find(x => x.sku === r.sku);
-      return {sku:r.sku, name:r.name, ean:r.ean || '', note:r.note || (old ? old.note || '' : ''), pcsOverride:old ? old.pcsOverride || '' : '',
-        lines:r.lines.map(l => ({id:l.id, sku:l.sku || '', name:l.name, type:l.type, qty:l.qty, pcsPerBax:l.pcsPerBax, lotRequired:l.lotRequired}))}; }));
-    toast(ok.length === 1 ? 'Rețeta ' + ok[0].sku + ' a fost importată.' : ok.length + ' rețete au fost importate.'); S.imp = null; render();
+      const doc = recipeNext(old, {sku:r.sku, name:r.name, ean:r.ean || '', note:r.note || (old ? old.note || '' : ''), pcsOverride:old ? old.pcsOverride || '' : '',
+        lines:r.lines.map(l => ({id:l.id, sku:l.sku || '', name:l.name, type:l.type, qty:l.qty, pcsPerBax:l.pcsPerBax, lotRequired:l.lotRequired}))}, S.user.name, now);
+      if (!old) nNew++; else if (doc.ver > recVer(old)) nVer++; return doc; }));
+    toast(`Import terminat: ${nNew} ${nNew === 1 ? 'rețetă nouă' : 'rețete noi'}, ${nVer} ${nVer === 1 ? 'versiune nouă' : 'versiuni noi'}, ${ok.length - nNew - nVer} neschimbate.`); S.imp = null; render();
   } catch (e) { btn.disabled = false; toast('Importul nu a reușit: ' + errMsg(e), true); }
 }
 async function recipesExport() {
   try {
-    const rows = [['SKU produs final', 'Descriere produs final', 'SKU articol', 'Descriere articol', 'Buc / produs final', 'Buc / bax', 'Tip', 'Cere lot', 'Observatie']];
-    S.recipes.slice().sort((a, b) => a.sku.localeCompare(b.sku)).forEach(r => r.lines.forEach(l => rows.push([r.sku, r.name, l.sku || '', l.name, num(l.qty) || '', num(l.pcsPerBax) || '', l.type === 'produs' ? 'Produs' : 'Ambalaj', l.lotRequired ? 'Da' : 'Nu', r.note || ''])));
-    if (rows.length === 1) rows.push(['4324892', 'MKA 57.934KG 204CA', '4323890', 'MKA 250G MILK WHOLENUTS 14CA PROMO', 14, 14, 'Produs', 'Da', 'rand de exemplu']);
-    await saveBook(rows, 'Retete', 'retete-copacking-' + today() + '.xlsx', [16, 34, 12, 40, 16, 10, 10, 9, 28]);
+    const rows = [['SKU produs final', 'Descriere produs final', 'SKU articol', 'Descriere articol', 'Buc / produs final', 'Buc / bax', 'Tip', 'Cere lot', 'Observatie', 'Versiune']];
+    S.recipes.slice().sort((a, b) => a.sku.localeCompare(b.sku)).forEach(r => r.lines.forEach(l => rows.push([r.sku, r.name, l.sku || '', l.name, num(l.qty) || '', num(l.pcsPerBax) || '', l.type === 'produs' ? 'Produs' : 'Ambalaj', l.lotRequired ? 'Da' : 'Nu', r.note || '', 'V' + recVer(r)])));
+    if (rows.length === 1) rows.push(['4324892', 'MKA 57.934KG 204CA', '4323890', 'MKA 250G MILK WHOLENUTS 14CA PROMO', 14, 14, 'Produs', 'Da', 'rand de exemplu', 'V1']);
+    await saveBook(rows, 'Retete', 'retete-copacking-' + today() + '.xlsx', [16, 34, 12, 40, 16, 10, 10, 9, 28, 9]);
   } catch (e) { toast('Nu s-a putut genera fișierul: ' + errMsg(e), true); }
 }
 
@@ -1552,7 +1591,7 @@ document.addEventListener('change', ev => {
   if (k === 'f-recipe') { formSetRecipe(el.value); S.form.errs = []; $('#f-sum').innerHTML = formSum(); $('#f-lines').innerHTML = formLines(); const q = $('[data-in="f-qty"]'); if (q && !q.value) q.focus(); }
   else if (k === 'lot') lotNorm(el);
   else if (k === 'r-type') { const l = S.ed.lines[+el.dataset.i]; l.type = el.value; l.lotRequired = el.value === 'produs'; render(); }
-  else if (k === 'r-lot') S.ed.lines[+el.dataset.i].lotRequired = el.checked;
+  else if (k === 'r-lot') { S.ed.lines[+el.dataset.i].lotRequired = el.checked; edTotals(); }
   else if (k === 'st-logo' && el.files[0]) {
     const f = el.files[0]; if (f.size > 300 * 1024) { toast('Imaginea e prea mare (maximum 300 KB).', true); return; }
     const rd = new FileReader(); rd.onload = async () => { try { await Store.saveSettings({logo:rd.result}); S.settings.logo = rd.result; toast('Sigla a fost salvată.'); render(); } catch (e) { toast(errMsg(e), true); } }; rd.readAsDataURL(f);
